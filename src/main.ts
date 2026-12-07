@@ -12,7 +12,8 @@ import {
   type Place,
   type QuarterEvent,
 } from './ephemeris';
-import { formatOffset } from './format';
+import { formatLocalClock, formatOffset } from './format';
+import { advanceSimTime, playbackLabel, DEFAULT_PLAYBACK_RATE } from './playback';
 import { createLabels } from './labels';
 import { createOrbit } from './orbit';
 import { paintPhase } from './phase-disk';
@@ -47,9 +48,19 @@ for (const ed of [28, 30, 32]) {
 }
 const distCtx = distMoon.getContext('2d')!;
 
+const playBtn = document.querySelector('#play') as HTMLButtonElement;
+const reverseBtn = document.querySelector('#reverse') as HTMLButtonElement;
+const speedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-rate]')];
+
 let place: Place = LOS_ANGELES;
 let live = true;
 let pinned: Date | null = null;
+let playing = false;
+let reverse = false;
+let playbackRate = DEFAULT_PLAYBACK_RATE;
+let simMs = Date.now();
+let lastTick = 0;
+const TEXT_MS = 100;
 
 function currentDate(): Date {
   return live || !pinned ? new Date() : pinned;
@@ -58,12 +69,35 @@ function currentDate(): Date {
 function setPinned(date: Date): void {
   live = false;
   pinned = date;
+  simMs = date.getTime();
+}
+
+function stopPlayback(): void {
+  playing = false;
+  playBtn.textContent = 'Play';
+  playBtn.setAttribute('aria-pressed', 'false');
+  playBtn.setAttribute('aria-label', 'Play time lapse');
 }
 
 function goLive(): void {
+  stopPlayback();
+  reverse = false;
+  reverseBtn.setAttribute('aria-pressed', 'false');
   live = true;
   pinned = null;
   slider.value = '0';
+}
+
+function renderStatus(date: Date): void {
+  liveFlag.classList.toggle('on', live && !playing);
+  liveFlag.classList.toggle('ff', playing);
+  if (playing) {
+    liveFlag.textContent = playbackLabel(playbackRate, reverse);
+    offsetLabel.textContent = formatLocalClock(date);
+    return;
+  }
+  liveFlag.textContent = live ? 'Live' : 'Paused';
+  offsetLabel.textContent = formatOffset(date.getTime() - Date.now());
 }
 
 function syncSlider(): void {
@@ -98,7 +132,7 @@ let slowKey = '';
 let local: LocalMoon | null = null;
 let quarters: QuarterEvent[] = [];
 
-function refresh(): void {
+function refresh(now = performance.now(), forceText = false): void {
   const date = currentDate();
   let geo: GeoMoonState;
   try {
@@ -108,27 +142,33 @@ function refresh(): void {
     return;
   }
   scene.update(geo);
-  const key = `${place.label}:${place.latitude.toFixed(3)}:${place.longitude.toFixed(3)}:${Math.round(date.getTime() / 60000)}`;
-  if (!local || key !== slowKey || Date.now() - slowAt > 150) {
-    try {
-      local = localCircumstances(date, place);
-      quarters = upcomingQuarters(date);
-    } catch (err) {
-      console.error(err);
-      local = {
-        altitudeDeg: 0,
-        azimuthDeg: 0,
-        compass: '—',
-        moonrise: null,
-        moonset: null,
-        transit: null,
-      };
+  const wantText = forceText || !playing || now - lastTick >= TEXT_MS;
+  if (wantText) {
+    const key = `${place.label}:${place.latitude.toFixed(3)}:${place.longitude.toFixed(3)}:${Math.round(date.getTime() / 60000)}`;
+    if (!local || key !== slowKey || now - slowAt > TEXT_MS) {
+      try {
+        local = localCircumstances(date, place);
+        quarters = upcomingQuarters(date);
+      } catch (err) {
+        console.error(err);
+        local = {
+          altitudeDeg: 0,
+          azimuthDeg: 0,
+          compass: '—',
+          moonrise: null,
+          moonset: null,
+          transit: null,
+        };
+      }
+      slowKey = key;
+      slowAt = now;
     }
-    slowKey = key;
-    slowAt = Date.now();
+    lastTick = now;
   }
   const drift = orbitData ? Math.abs(date.getTime() - orbitData.centerMs) : Infinity;
-  if (!orbitData || (drift > 30 * 60 * 1000 && Date.now() - orbitAt > 160)) {
+  const orbitGap = playing ? 750 : 160;
+  const orbitDrift = playing ? 6 * 3600000 : 30 * 60 * 1000;
+  if (!orbitData || (drift > orbitDrift && Date.now() - orbitAt > orbitGap)) {
     orbitData = orbitPath(date);
     orbitAt = Date.now();
   } else {
@@ -138,19 +178,19 @@ function refresh(): void {
   orbit.set(orbitData, geo);
   dial.sync(geo);
   labels.update(geo);
-  readout.update(geo, local, quarters, place);
   const t = Math.min(1, Math.max(0, geo.distanceEarths / MAX_EARTHS));
   distMoon.style.left = `${t * 100}%`;
   paintPhase(distCtx, distMoon.width, distMoon.height, geo.phaseAngleDeg, geo.waxing);
-  distRoot.setAttribute(
-    'aria-label',
-    `Earth to Moon distance ${Math.round(geo.distanceKm)} kilometers, ${geo.distanceEarths.toFixed(2)} Earth diameters`,
-  );
-  liveFlag.textContent = live ? 'Live' : 'Paused';
-  liveFlag.classList.toggle('on', live);
-  offsetLabel.textContent = formatOffset(date.getTime() - Date.now());
-  locLabel.textContent = place.label;
-  syncSlider();
+  if (wantText && local) {
+    readout.update(geo, local, quarters, place);
+    renderStatus(date);
+    locLabel.textContent = place.label;
+    syncSlider();
+    distRoot.setAttribute(
+      'aria-label',
+      `Earth to Moon distance ${Math.round(geo.distanceKm)} kilometers, ${geo.distanceEarths.toFixed(2)} Earth diameters`,
+    );
+  }
   document.body.dataset.ready = '1';
   dirty = true;
 }
@@ -187,30 +227,56 @@ function requestLocation(announce: boolean): void {
   );
 }
 
+function step(deltaMs: number): void {
+  const base = currentDate().getTime();
+  stopPlayback();
+  setPinned(new Date(base + deltaMs));
+  refresh(performance.now(), true);
+}
+
+function startPlayback(): void {
+  simMs = currentDate().getTime();
+  live = false;
+  pinned = new Date(simMs);
+  playing = true;
+  lastTick = 0;
+  playBtn.textContent = 'Pause';
+  playBtn.setAttribute('aria-pressed', 'true');
+  playBtn.setAttribute('aria-label', 'Pause time lapse');
+}
+
 document.querySelector('#now')!.addEventListener('click', () => {
   goLive();
-  refresh();
+  refresh(performance.now(), true);
 });
-document.querySelector('#hour-back')!.addEventListener('click', () => {
-  setPinned(new Date(currentDate().getTime() - 3600000));
-  refresh();
-});
-document.querySelector('#hour-fwd')!.addEventListener('click', () => {
-  setPinned(new Date(currentDate().getTime() + 3600000));
-  refresh();
-});
-document.querySelector('#day-back')!.addEventListener('click', () => {
-  setPinned(new Date(currentDate().getTime() - 86400000));
-  refresh();
-});
-document.querySelector('#day-fwd')!.addEventListener('click', () => {
-  setPinned(new Date(currentDate().getTime() + 86400000));
-  refresh();
-});
+document.querySelector('#hour-back')!.addEventListener('click', () => step(-3600000));
+document.querySelector('#hour-fwd')!.addEventListener('click', () => step(3600000));
+document.querySelector('#day-back')!.addEventListener('click', () => step(-86400000));
+document.querySelector('#day-fwd')!.addEventListener('click', () => step(86400000));
 slider.addEventListener('input', () => {
+  stopPlayback();
   setPinned(new Date(Date.now() + Number(slider.value) * 3600000));
-  refresh();
+  refresh(performance.now(), true);
 });
+playBtn.addEventListener('click', () => {
+  if (playing) stopPlayback();
+  else startPlayback();
+  refresh(performance.now(), true);
+});
+reverseBtn.addEventListener('click', () => {
+  reverse = !reverse;
+  reverseBtn.setAttribute('aria-pressed', String(reverse));
+  if (playing) renderStatus(new Date(simMs));
+});
+for (const btn of speedButtons) {
+  btn.addEventListener('click', () => {
+    const next = Number(btn.dataset.rate);
+    if (!Number.isFinite(next) || next <= 0) return;
+    playbackRate = next;
+    for (const other of speedButtons) other.setAttribute('aria-pressed', String(other === btn));
+    if (playing) renderStatus(new Date(simMs));
+  });
+}
 document.querySelector('#loc-btn')!.addEventListener('click', () => requestLocation(true));
 
 const tabs = document.querySelectorAll<HTMLButtonElement>('#tabs button');
@@ -250,15 +316,23 @@ ro.observe(document.querySelector('#dial')!);
 scene.resize();
 dial.resize();
 requestLocation(false);
-refresh();
+refresh(performance.now(), true);
 
 let lastLive = 0;
+let lastRaf = performance.now();
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  if (live && now - lastLive > 1000) {
+  if (playing) {
+    const dt = (now - lastRaf) / 1000;
+    simMs = advanceSimTime(simMs, dt, playbackRate, reverse);
+    pinned = new Date(simMs);
+    live = false;
+    refresh(now, false);
+  } else if (live && now - lastLive > 1000) {
     lastLive = now;
-    refresh();
+    refresh(now, true);
   }
+  lastRaf = now;
   if (!dirty) return;
   scene.render();
   if (dial.visible()) dial.render();
