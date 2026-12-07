@@ -1,5 +1,5 @@
+import { leaderLine, popupCopy, type Box } from './callout';
 import type { GeoMoonState, LocalMoon, Place, QuarterEvent } from './ephemeris';
-import { explanation } from './explain';
 import {
   formatAge,
   formatAltitude,
@@ -41,6 +41,19 @@ const ROWS: Row[] = [
   { id: 'pole', label: 'Pole position angle', text: (g) => `${(((g.positionAngleDeg % 360) + 360) % 360).toFixed(3)}°` },
 ];
 
+export function readoutValue(id: string, geo: GeoMoonState, local: LocalMoon, quarters: QuarterEvent[]): string {
+  if (id === 'next') return quarters.map((quarter) => quarter.name).join(' · ');
+  const row = ROWS.find((item) => item.id === id);
+  if (!row) return '';
+  if (id === 'time') return formatLocalClock(geo.date);
+  return row.text(geo, local, quarters);
+}
+
+function boxOf(el: Element): Box {
+  const rect = el.getBoundingClientRect();
+  return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
+}
+
 export function createReadout(root: HTMLElement, placeLabel: () => string) {
   const buttons = new Map<string, HTMLButtonElement>();
   for (const row of ROWS) {
@@ -71,18 +84,62 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
   root.append(quarterWrap);
 
   const dialog = document.getElementById('explain') as HTMLDialogElement;
+  const kicker = document.getElementById('explain-kicker') as HTMLElement;
   const title = document.getElementById('explain-title') as HTMLElement;
   const body = document.getElementById('explain-body') as HTMLElement;
+  const leader = document.querySelector('#explain-leader') as unknown as SVGSVGElement;
+  let openId: string | null = null;
+  let anchor: HTMLElement | null = null;
+  const compactQuery = window.matchMedia('(max-width: 860px)');
+
+  function paintLeader(): void {
+    leader.replaceChildren();
+    if (!dialog.open || !anchor) return;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    leader.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    leader.setAttribute('width', String(width));
+    leader.setAttribute('height', String(height));
+    const stage = document.getElementById('stage');
+    const line = leaderLine(boxOf(anchor), boxOf(dialog), {
+      compact: compactQuery.matches,
+      blocked: stage ? boxOf(stage) : null,
+    });
+    if (!line) return;
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    path.setAttribute('x1', String(line.x1));
+    path.setAttribute('y1', String(line.y1));
+    path.setAttribute('x2', String(line.x2));
+    path.setAttribute('y2', String(line.y2));
+    leader.append(path);
+  }
+
+  function showExplain(id: string, value: string, source: HTMLElement): void {
+    openId = id;
+    anchor = source;
+    const copy = popupCopy(id, value, placeLabel());
+    kicker.textContent = copy.subtitle;
+    title.textContent = copy.title;
+    body.textContent = copy.body;
+    if (!dialog.open) dialog.showModal();
+    paintLeader();
+    requestAnimationFrame(() => paintLeader());
+  }
+
   root.addEventListener('click', (event) => {
     const target = (event.target as HTMLElement).closest('button');
     if (!target || !root.contains(target)) return;
     const id = target.dataset.id;
     if (!id) return;
-    const text = explanation(id, placeLabel());
-    title.textContent = text.title;
-    body.textContent = text.body;
-    dialog.showModal();
+    const value = target.dataset.value ?? target.textContent ?? '';
+    showExplain(id, value, target);
   });
+  dialog.addEventListener('close', () => {
+    openId = null;
+    anchor = null;
+    leader.replaceChildren();
+  });
+  window.addEventListener('resize', () => paintLeader());
 
   const altLabelEl = root.querySelector('#alt-label') as HTMLElement;
 
@@ -101,6 +158,10 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
     button.setAttribute('aria-label', `${label}: ${localLine}${utLine ? `, ${utLine}` : ''}. Explain`);
   }
 
+  function remember(button: HTMLButtonElement, value: string): void {
+    button.dataset.value = value;
+  }
+
   return {
     update(geo: GeoMoonState, local: LocalMoon, quarters: QuarterEvent[], place: Place) {
       altLabelEl.textContent = `Altitude · ${place.label}`;
@@ -108,17 +169,22 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
         const button = buttons.get(row.id);
         if (!button) continue;
         if (row.id === 'time') {
-          showWhen(button, formatLocalClock(geo.date), formatUT(geo.date), row.label);
+          const value = formatLocalClock(geo.date);
+          showWhen(button, value, formatUT(geo.date), row.label);
+          remember(button, value);
           continue;
         }
         const when =
           row.id === 'moonrise' ? local.moonrise : row.id === 'transit' ? local.transit : row.id === 'moonset' ? local.moonset : undefined;
         if (when !== undefined) {
-          showWhen(button, when ? formatLocal(when) : row.text(geo, local, quarters), when ? formatUTShort(when) : null, row.label);
+          const value = when ? formatLocal(when) : row.text(geo, local, quarters);
+          showWhen(button, value, when ? formatUTShort(when) : null, row.label);
+          remember(button, value);
           continue;
         }
         const value = row.text(geo, local, quarters);
         button.textContent = value;
+        remember(button, value);
         button.setAttribute('aria-label', `${row.label}: ${value}. Explain`);
       }
       quarterBtn.replaceChildren();
@@ -134,10 +200,19 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
         block.append(name, ut);
         quarterBtn.append(block);
       }
+      const nextValue = readoutValue('next', geo, local, quarters);
+      remember(quarterBtn, nextValue);
       quarterBtn.setAttribute(
         'aria-label',
         `Upcoming phases. ${quarters.map((q) => `${q.name} ${formatLocal(q.time)}, ${formatUTShort(q.time)}`).join('. ')}. Explain`,
       );
+      if (dialog.open && openId) {
+        const value = openId === 'next' ? nextValue : (buttons.get(openId)?.dataset.value ?? quarterBtn.dataset.value ?? '');
+        const copy = popupCopy(openId, value, placeLabel());
+        kicker.textContent = copy.subtitle;
+        title.textContent = copy.title;
+        paintLeader();
+      }
     },
   };
 }
