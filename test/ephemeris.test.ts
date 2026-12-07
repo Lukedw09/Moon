@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import * as A from 'astronomy-engine';
 import * as THREE from 'three';
 import {
   absAngDiff,
@@ -9,6 +10,7 @@ import {
   phaseName,
   sunElevationDeg,
 } from '../src/ephemeris';
+import { explanation } from '../src/explain';
 import { formatAge, formatDec, formatLocalClock, formatRA, formatUT, timeZoneAbbrev } from '../src/format';
 import { bodyVector, orientationQuaternion } from '../src/orient';
 
@@ -46,15 +48,120 @@ describe('format', () => {
     expect(formatAge(2.733)).toBe('2d 17h 36m');
     expect(formatRA(21.4518)).toBe('21h 27m 06s');
     expect(formatDec(-15.1077)).toBe('15° 06\' 28"S');
-    expect(phaseName(2.733)).toBe('Waxing Crescent');
-    expect(phaseName(0.1)).toBe('New Moon');
-    expect(phaseName(7.38)).toBe('First Quarter');
-    expect(phaseName(14.77)).toBe('Full Moon');
-    expect(phaseName(22.15)).toBe('Last Quarter');
     const sample = new Date(Date.UTC(2027, 0, 10, 14, 0, 0));
     expect(formatUT(sample)).toBe('10 Jan 2027 14:00:00 UT');
     expect(formatLocalClock(sample)).toContain(timeZoneAbbrev(sample));
     expect(formatLocalClock(sample)).toMatch(/\d{2}:\d{2}:\d{2}/);
+  });
+});
+
+describe('phase name', () => {
+  const QUARTERS = ['New Moon', 'First Quarter', 'Full Moon', 'Last Quarter'] as const;
+
+  it('uses a ±5.5° elongation window, then the waxing and waning quadrants', () => {
+    expect(phaseName(0)).toBe('New Moon');
+    expect(phaseName(5.49)).toBe('New Moon');
+    expect(phaseName(354.51)).toBe('New Moon');
+    expect(phaseName(-0.1)).toBe('New Moon');
+    expect(phaseName(360)).toBe('New Moon');
+    expect(phaseName(5.51)).toBe('Waxing Crescent');
+    expect(phaseName(45)).toBe('Waxing Crescent');
+    expect(phaseName(84.49)).toBe('Waxing Crescent');
+    expect(phaseName(84.51)).toBe('First Quarter');
+    expect(phaseName(90)).toBe('First Quarter');
+    expect(phaseName(95.49)).toBe('First Quarter');
+    expect(phaseName(95.51)).toBe('Waxing Gibbous');
+    expect(phaseName(135)).toBe('Waxing Gibbous');
+    expect(phaseName(174.49)).toBe('Waxing Gibbous');
+    expect(phaseName(174.51)).toBe('Full Moon');
+    expect(phaseName(180)).toBe('Full Moon');
+    expect(phaseName(185.49)).toBe('Full Moon');
+    expect(phaseName(185.51)).toBe('Waning Gibbous');
+    expect(phaseName(225)).toBe('Waning Gibbous');
+    expect(phaseName(264.49)).toBe('Waning Gibbous');
+    expect(phaseName(264.51)).toBe('Last Quarter');
+    expect(phaseName(270)).toBe('Last Quarter');
+    expect(phaseName(275.49)).toBe('Last Quarter');
+    expect(phaseName(275.51)).toBe('Waning Crescent');
+    expect(phaseName(315)).toBe('Waning Crescent');
+    expect(phaseName(354.49)).toBe('Waning Crescent');
+  });
+
+  it('names every principal phase in 2026-2028 at that instant', () => {
+    const cited: Array<[string, string]> = [
+      ['2026-02-01T22:09:00Z', 'Full Moon'],
+      ['2026-09-26T16:49:00Z', 'Full Moon'],
+      ['2026-10-18T16:12:00Z', 'First Quarter'],
+      ['2028-10-11T11:56:00Z', 'Last Quarter'],
+    ];
+    for (const [iso, name] of cited) {
+      expect(geocentricMoon(new Date(iso)).phaseName).toBe(name);
+    }
+
+    const startMs = Date.UTC(2026, 0, 1);
+    const endMs = Date.UTC(2029, 0, 1);
+    let q = A.SearchMoonQuarter(new Date(startMs - 40 * 86400000));
+    const misses: string[] = [];
+    let count = 0;
+    while (q.time.date.getTime() < endMs) {
+      const t = q.time.date.getTime();
+      if (t >= startMs) {
+        count += 1;
+        const got = geocentricMoon(q.time.date);
+        const expected = QUARTERS[q.quarter];
+        if (got.phaseName !== expected) {
+          misses.push(`${q.time.date.toISOString()} expected ${expected}, got ${got.phaseName}`);
+        }
+        if (q.quarter === 1 && !got.waxing) {
+          misses.push(`${q.time.date.toISOString()} first quarter should be waxing`);
+        }
+        if (q.quarter === 3 && got.waxing) {
+          misses.push(`${q.time.date.toISOString()} last quarter should be waning`);
+        }
+      }
+      q = A.NextMoonQuarter(q);
+    }
+    expect(count).toBe(149);
+    expect(misses).toEqual([]);
+  });
+
+  it('keeps the quarter name for about half a day on either side of the instant', () => {
+    expect(explanation('phase', 'Los Angeles').body).toContain(
+      'The name stays on the quarter for about half a day on either side of the exact instant.',
+    );
+    const startMs = Date.UTC(2026, 0, 1);
+    const endMs = Date.UTC(2029, 0, 1);
+    let q = A.SearchMoonQuarter(new Date(startMs - 40 * 86400000));
+    let count = 0;
+    let minSide = Infinity;
+    let maxSide = 0;
+    while (q.time.date.getTime() < endMs) {
+      const t = q.time.date.getTime();
+      if (t >= startMs) {
+        count += 1;
+        const expected = QUARTERS[q.quarter];
+        for (const sign of [-1, 1]) {
+          const still = geocentricMoon(new Date(t + sign * 9 * 3600000)).phaseName;
+          const gone = geocentricMoon(new Date(t + sign * 13 * 3600000)).phaseName;
+          expect(still).toBe(expected);
+          expect(gone).not.toBe(expected);
+          let lo = 9;
+          let hi = 13;
+          for (let i = 0; i < 12; i++) {
+            const mid = (lo + hi) / 2;
+            const name = phaseName(A.MoonPhase(new Date(t + sign * mid * 3600000)));
+            if (name === expected) lo = mid;
+            else hi = mid;
+          }
+          minSide = Math.min(minSide, lo);
+          maxSide = Math.max(maxSide, hi);
+        }
+      }
+      q = A.NextMoonQuarter(q);
+    }
+    expect(count).toBe(149);
+    expect(minSide).toBeGreaterThan(9);
+    expect(maxSide).toBeLessThan(13);
   });
 });
 
@@ -143,6 +250,7 @@ describe('NASA SVS 2027 hourly table', () => {
     const g = geocentricMoon(new Date(Date.UTC(2027, 0, 10, 14, 0, 0)));
     expect(g.phasePercent).toBeCloseTo(6.57, 1);
     expect(g.phaseName).toBe('Waxing Crescent');
+    expect(g.waxing).toBe(true);
     expect(g.distanceKm).toBeGreaterThan(403000);
     expect(g.distanceKm).toBeLessThan(403400);
     expect(absAngDiff(g.subearth.lon, -3.938)).toBeLessThan(0.02);
