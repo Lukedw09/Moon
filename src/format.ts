@@ -16,6 +16,25 @@ function sexagesimal(abs: number): { a: number; m: number; s: number } {
   return { a, m, s };
 }
 
+export function timeZoneAbbrev(date: Date): string {
+  return (
+    new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
+      .formatToParts(date)
+      .find((part) => part.type === 'timeZoneName')?.value ?? ''
+  );
+}
+
+export function formatLocalClock(date: Date): string {
+  const d = date.getDate();
+  const mon = MONTHS[date.getMonth()];
+  const y = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  const zone = timeZoneAbbrev(date);
+  return `${d} ${mon} ${y} ${hh}:${mm}:${ss}${zone ? ` ${zone}` : ''}`;
+}
+
 export function formatUT(date: Date, withSeconds = true): string {
   const d = date.getUTCDate();
   const mon = MONTHS[date.getUTCMonth()];
@@ -40,11 +59,8 @@ export function formatLocal(date: Date): string {
   const mon = MONTHS[date.getMonth()];
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
-  const tz =
-    new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
-      .formatToParts(date)
-      .find((p) => p.type === 'timeZoneName')?.value ?? '';
-  return `${d} ${mon}  ${hh}:${mm} ${tz}`.trim();
+  const zone = timeZoneAbbrev(date);
+  return `${d} ${mon}  ${hh}:${mm}${zone ? ` ${zone}` : ''}`;
 }
 
 export function formatRA(hours: number): string {

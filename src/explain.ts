@@ -11,7 +11,7 @@ export function explanation(id: string, placeLabel: string): Explanation {
   const texts: Record<string, Explanation> = {
     time: {
       title: 'Time',
-      body: 'The moment these numbers describe, in Universal Time. That is the same clock everywhere on Earth, also called UTC. While the view is live, this is the current time and the Moon keeps moving. Drag the slider, or step by an hour or a day, to look at another moment. Now jumps back to the present.',
+      body: 'The moment these numbers describe, in your local timezone. The dimmer line under it is Universal Time, the same clock everywhere on Earth, also called UTC. While the view is live, this is the current time and the Moon keeps moving. Drag the slider, or step by an hour or a day, to look at another moment. Now jumps back to the present.',
     },
     phase: {
       title: 'Phase name',
@@ -71,7 +71,7 @@ export function explanation(id: string, placeLabel: string): Explanation {
     },
     next: {
       title: 'Upcoming phases',
-      body: 'The next new moon, first quarter, full moon, and last quarter, in Universal Time. New moon is the start of the cycle. First quarter is half lit and growing. Full moon is fully lit. Last quarter is half lit and shrinking. These are the instants of the phase, not the whole day.',
+      body: 'The next new moon, first quarter, full moon, and last quarter. Each time is in your local timezone, with Universal Time on the line below. New moon is the start of the cycle. First quarter is half lit and growing. Full moon is fully lit. Last quarter is half lit and shrinking. These are the instants of the phase, not the whole day.',
     },
   };
   return texts[id] ?? { title: 'Moon', body: 'A measured property of the Moon at the selected time.' };

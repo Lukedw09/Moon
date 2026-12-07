@@ -23,7 +23,7 @@ function fitOverlay(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D;
 export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasElement, source: THREE.Mesh) {
   const renderer = new THREE.WebGLRenderer({ canvas: glCanvas, alpha: true, antialias: true });
   renderer.setClearColor(0x000000, 0);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 30);

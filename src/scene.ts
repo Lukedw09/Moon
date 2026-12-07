@@ -39,6 +39,7 @@ uniform vec3 uEarth;
 uniform vec2 uTexel;
 uniform float uBump;
 uniform float uGain;
+uniform float uEarthShine;
 void main() {
   vec3 albedo = texture2D(colorMap, vUv).rgb;
   float hE = texture2D(heightMap, vUv + vec2(uTexel.x, 0.0)).r;
@@ -48,13 +49,13 @@ void main() {
   vec3 N = normalize(vNormal - vEast * (hE - hW) * uBump - vNorth * (hN - hS) * uBump);
   vec3 sun = normalize(uSun);
   float mu = dot(N, sun);
-  float day = smoothstep(-0.015, 0.04, mu);
-  vec3 lit = albedo * pow(max(mu, 0.0), 0.82) * vec3(1.04, 1.0, 0.94);
+  float day = smoothstep(0.0, 0.03, mu);
+  vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * vec3(1.08, 1.02, 0.94) * uGain;
   float earth = max(dot(N, normalize(uEarth)), 0.0);
-  vec3 shine = albedo * earth * vec3(0.11, 0.16, 0.34);
-  float rim = pow(1.0 - earth, 2.2);
-  vec3 color = lit + (shine * 1.35 + vec3(0.035, 0.05, 0.09) * rim) * (1.0 - day);
-  gl_FragColor = vec4(color * uGain, 1.0);
+  /* Barely-there navy. uEarthShine is how full Earth looks from the Moon. */
+  vec3 night = albedo * earth * vec3(0.07, 0.085, 0.11) * uEarthShine;
+  vec3 color = lit + night * (1.0 - day);
+  gl_FragColor = vec4(color, 1.0);
 }
 `;
 
@@ -138,7 +139,7 @@ export interface MoonScene {
 export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string) => void): MoonScene {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setClearColor(0x000000, 0);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
@@ -153,7 +154,8 @@ export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string
     uEarth: { value: new THREE.Vector3(0, 0, 1) },
     uTexel: { value: new THREE.Vector2(1, 1) },
     uBump: { value: 0 },
-    uGain: { value: 1.22 },
+    uGain: { value: 1.35 },
+    uEarthShine: { value: 1 },
     uMean: { value: 0.5 },
     uDisp: { value: 0.05 },
   };
@@ -195,6 +197,7 @@ export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string
     sunTmp.applyQuaternion(moon.quaternion);
     uniforms.uSun.value.copy(sunTmp.normalize());
     uniforms.uEarth.value.set(0, 0, 1);
+    uniforms.uEarthShine.value = Math.min(1, Math.max(0, 1 - geo.phaseFraction));
   }
 
   function project(lat: number, lon: number): Projected | null {

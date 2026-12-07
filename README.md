@@ -1,8 +1,8 @@
-# Moon
+# MoonWatch
 
-A public page for the Moon as it is right now: phase, libration, distance, and where to look from your location. The layout follows NASA Goddard’s [2027 Moon Phases](https://svs.gsfc.nasa.gov/5691) film — a large Moon, an orbit inset, a small orientation dial, a distance bar in Earth diameters, and a monospace readout.
+MoonWatch is a public page for the Moon as it is right now: phase, libration, distance, and where to look from your location. The layout follows NASA Goddard’s [2027 Moon Phases](https://svs.gsfc.nasa.gov/5691) film — a large Moon, an orbit inset, a small orientation dial, a distance bar in Earth diameters, and a monospace readout.
 
-The ephemeris runs entirely in the browser with [astronomy-engine](https://github.com/cosinekitty/astronomy). Nothing about your place is stored or sent.
+The ephemeris runs entirely in the browser with [astronomy-engine](https://github.com/cosinekitty/astronomy). Nothing about your place is stored or sent. Times are shown in your timezone, with Universal Time on the line below.
 
 Moon imagery and data inspiration: [NASA's Scientific Visualization Studio](https://svs.gsfc.nasa.gov/5691).
 

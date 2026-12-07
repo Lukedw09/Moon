@@ -7,15 +7,18 @@
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="Live Moon: phase, libration, distance, and where to look from your location."
+      content="MoonWatch: live lunar phase, libration, distance, and where to look from your location."
     />
-    <title>Moon</title>
+    <meta name="application-name" content="MoonWatch" />
+    <meta name="apple-mobile-web-app-title" content="MoonWatch" />
+    <title>MoonWatch</title>
     <link rel="icon" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
   </head>
   <body>
     <div id="app">
       <header id="title">
-        <h1>Moon</h1>
+        <h1>MoonWatch</h1>
         <p class="sub">Including Libration and Position Angle</p>
         <p class="credit">
           Moon imagery and data inspiration:
@@ -28,7 +31,7 @@
       <div id="stage">
         <canvas id="moon" aria-label="The Moon as it looks from Earth right now"></canvas>
         <div id="labels" aria-hidden="true"></div>
-        <p id="status">Loading Moon imagery…</p>
+        <p id="status">Loading imagery…</p>
       </div>
 
       <div id="distance" role="img" aria-label="Earth to Moon distance">
@@ -92,7 +95,7 @@
       </form>
     </dialog>
     <noscript>
-      <p class="status">Moon needs JavaScript. The phase and position are computed in your browser.</p>
+      <p class="status">MoonWatch needs JavaScript. The phase and position are computed in your browser.</p>
     </noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>

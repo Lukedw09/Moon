@@ -9,7 +9,7 @@ import {
   phaseName,
   sunElevationDeg,
 } from '../src/ephemeris';
-import { formatAge, formatDec, formatRA } from '../src/format';
+import { formatAge, formatDec, formatLocalClock, formatRA, formatUT, timeZoneAbbrev } from '../src/format';
 import { bodyVector, orientationQuaternion } from '../src/orient';
 
 interface SvsRow {
@@ -51,6 +51,10 @@ describe('format', () => {
     expect(phaseName(7.38)).toBe('First Quarter');
     expect(phaseName(14.77)).toBe('Full Moon');
     expect(phaseName(22.15)).toBe('Last Quarter');
+    const sample = new Date(Date.UTC(2027, 0, 10, 14, 0, 0));
+    expect(formatUT(sample)).toBe('10 Jan 2027 14:00:00 UT');
+    expect(formatLocalClock(sample)).toContain(timeZoneAbbrev(sample));
+    expect(formatLocalClock(sample)).toMatch(/\d{2}:\d{2}:\d{2}/);
   });
 });
 

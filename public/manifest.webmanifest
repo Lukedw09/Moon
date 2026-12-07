@@ -1,0 +1,18 @@
+{
+  "name": "MoonWatch",
+  "short_name": "MoonWatch",
+  "description": "Live lunar phase, libration, distance, and where to look from your location.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

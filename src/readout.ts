@@ -7,6 +7,7 @@ import {
   formatDec,
   formatLatLon,
   formatLocal,
+  formatLocalClock,
   formatRA,
   formatUT,
   formatUTShort,
@@ -19,7 +20,7 @@ interface Row {
 }
 
 const ROWS: Row[] = [
-  { id: 'time', label: 'Time', text: (g) => formatUT(g.date) },
+  { id: 'time', label: 'Time', text: (g) => formatLocalClock(g.date) },
   { id: 'phase', label: 'Phase', text: (g) => g.phaseName },
   { id: 'illumination', label: 'Illumination', text: (g) => `${g.phasePercent.toFixed(1)}%` },
   { id: 'age', label: 'Age', text: (g) => formatAge(g.ageDays) },
@@ -85,18 +86,58 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
 
   const altLabelEl = root.querySelector('#alt-label') as HTMLElement;
 
+  function showWhen(button: HTMLButtonElement, localLine: string, utLine: string | null, label: string) {
+    button.replaceChildren();
+    const localEl = document.createElement('span');
+    localEl.className = 'local';
+    localEl.textContent = localLine;
+    button.append(localEl);
+    if (utLine) {
+      const utEl = document.createElement('span');
+      utEl.className = 'ut';
+      utEl.textContent = utLine;
+      button.append(utEl);
+    }
+    button.setAttribute('aria-label', `${label}: ${localLine}${utLine ? `, ${utLine}` : ''}. Explain`);
+  }
+
   return {
     update(geo: GeoMoonState, local: LocalMoon, quarters: QuarterEvent[], place: Place) {
       altLabelEl.textContent = `Altitude · ${place.label}`;
       for (const row of ROWS) {
         const button = buttons.get(row.id);
         if (!button) continue;
+        if (row.id === 'time') {
+          showWhen(button, formatLocalClock(geo.date), formatUT(geo.date), row.label);
+          continue;
+        }
+        const when =
+          row.id === 'moonrise' ? local.moonrise : row.id === 'transit' ? local.transit : row.id === 'moonset' ? local.moonset : undefined;
+        if (when !== undefined) {
+          showWhen(button, when ? formatLocal(when) : row.text(geo, local, quarters), when ? formatUTShort(when) : null, row.label);
+          continue;
+        }
         const value = row.text(geo, local, quarters);
         button.textContent = value;
         button.setAttribute('aria-label', `${row.label}: ${value}. Explain`);
       }
-      quarterBtn.textContent = quarters.map((q) => `${q.name}   ${formatUTShort(q.time)}`).join('\n');
-      quarterBtn.setAttribute('aria-label', `Upcoming phases. Explain`);
+      quarterBtn.replaceChildren();
+      for (const quarter of quarters) {
+        const block = document.createElement('span');
+        block.className = 'when';
+        const name = document.createElement('span');
+        name.className = 'local';
+        name.textContent = `${quarter.name}   ${formatLocal(quarter.time)}`;
+        const ut = document.createElement('span');
+        ut.className = 'ut';
+        ut.textContent = formatUTShort(quarter.time);
+        block.append(name, ut);
+        quarterBtn.append(block);
+      }
+      quarterBtn.setAttribute(
+        'aria-label',
+        `Upcoming phases. ${quarters.map((q) => `${q.name} ${formatLocal(q.time)}, ${formatUTShort(q.time)}`).join('. ')}. Explain`,
+      );
     },
   };
 }
