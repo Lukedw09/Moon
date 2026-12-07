@@ -2,40 +2,8 @@ import { separationCos, sunElevationDeg, type GeoMoonState } from './ephemeris';
 import { FEATURES, type Feature, type FeatureKind } from './features';
 import type { Projected } from './scene';
 
-interface Drawn {
-  feature: Feature;
-  opacity: number;
-  priority: number;
-  text: boolean;
-}
-
 function clamp(v: number, a: number, b: number): number {
   return Math.max(a, Math.min(b, v));
-}
-
-function choose(geo: GeoMoonState): Drawn[] {
-  const ranked: Drawn[] = [];
-  for (const f of FEATURES) {
-    const facing = separationCos(f.lat, f.lon, geo.subearth.lat, geo.subearth.lon);
-    if (facing < 0.05) continue;
-    const elev = sunElevationDeg(f.lat, f.lon, geo.subsolar);
-    if (f.kind === 'landing') {
-      const opacity = facing > 0.28 ? 1 : clamp((facing - 0.05) / 0.23, 0, 1);
-      ranked.push({ feature: f, opacity, priority: 1000 + f.rank, text: true });
-    } else if (f.kind === 'crater') {
-      if (elev < 0.2 || elev > 17) continue;
-      const g = Math.exp(-((elev - 4.2) ** 2) / (2 * 4.8 ** 2));
-      const opacity = g * clamp((facing - 0.08) / 0.4, 0, 1);
-      if (opacity < 0.16) continue;
-      ranked.push({ feature: f, opacity, priority: 80 + opacity * 30 + Math.sqrt(f.size), text: true });
-    } else if (elev >= 15 && facing >= 0.3) {
-      const opacity = clamp((elev - 15) / 28, 0, 1) * clamp((facing - 0.3) / 0.35, 0, 1) * 0.8;
-      if (opacity < 0.2) continue;
-      ranked.push({ feature: f, opacity, priority: f.size / 100, text: true });
-    }
-  }
-  ranked.sort((a, b) => b.priority - a.priority);
-  return ranked;
 }
 
 export interface Box {
@@ -147,10 +115,183 @@ function visualBox(anchorX: number, anchorY: number, w: number, h: number, dx: n
   };
 }
 
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  const t = clamp((value - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function approach(current: number, target: number, maxDelta: number): number {
+  const delta = target - current;
+  if (Math.abs(delta) <= maxDelta) return target;
+  return current + Math.sign(delta) * maxDelta;
+}
+
+function approachVec(x: number, y: number, tx: number, ty: number, maxDelta: number): { x: number; y: number } {
+  const dx = tx - x;
+  const dy = ty - y;
+  const dist = Math.hypot(dx, dy);
+  if (dist <= maxDelta || dist === 0) return { x: tx, y: ty };
+  const scale = maxDelta / dist;
+  return { x: x + dx * scale, y: y + dy * scale };
+}
+
+/** Scrub or a jump longer than this rebuilds label state instead of easing through it. */
+export const DISC_RESET_MS = 18 * 3600 * 1000;
+const NUDGE_PX = 1.5;
+const FADE = 0.12;
+const DAY_LO = 0.5;
+const DAY_HI = 3;
+const LIMB_LO = 0.08;
+const LIMB_HI = 0.24;
+
+export interface DiscSample {
+  id: string;
+  kind: FeatureKind;
+  x: number;
+  y: number;
+  facing: number;
+  elev: number;
+  w: number;
+  h: number;
+  priority: number;
+}
+
+export interface DiscSticky {
+  opacity: number;
+  nx: number;
+  ny: number;
+  admitted: boolean;
+  text: boolean;
+}
+
+export interface DiscLabelFrame {
+  id: string;
+  kind: FeatureKind;
+  opacity: number;
+  nx: number;
+  ny: number;
+  elev: number;
+  text: boolean;
+}
+
+/**
+ * One frame of disc labels. Craters and maria are daytime-only, with a smooth
+ * ramp across the terminator. Offsets stay sticky and move at most 1.5 px per
+ * frame. A large time jump snaps instead of gliding across the gap.
+ */
+export function stepFeatureLabels(
+  samples: DiscSample[],
+  prev: Map<string, DiscSticky> | null,
+  bounds: { w: number; h: number },
+  dtMs: number | null,
+): { labels: DiscLabelFrame[]; state: Map<string, DiscSticky> } {
+  const reset = prev == null || dtMs == null || Math.abs(dtMs) > DISC_RESET_MS;
+  const ranked = [...samples].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+  const admitted = new Map<string, boolean>();
+  for (const sample of ranked) {
+    const old = prev?.get(sample.id);
+    const day = smoothstep(DAY_LO, DAY_HI, sample.elev);
+    const limb = smoothstep(LIMB_LO, LIMB_HI, sample.facing);
+    let keep = !reset && !!old?.admitted;
+    if (sample.kind === 'landing') {
+      if (limb < 0.15) keep = false;
+      else if (limb > 0.45) keep = true;
+    } else if (sample.elev <= 0 || day < 0.04 || limb < 0.12) {
+      keep = false;
+    }
+    admitted.set(sample.id, keep);
+  }
+  const fill = (kind: 'crater' | 'maria', cap: number) => {
+    let count = ranked.filter((sample) => sample.kind === kind && admitted.get(sample.id)).length;
+    for (const sample of ranked) {
+      if (sample.kind !== kind || admitted.get(sample.id)) continue;
+      const day = smoothstep(DAY_LO, DAY_HI, sample.elev);
+      const limb = smoothstep(LIMB_LO, LIMB_HI, sample.facing);
+      if (day < 0.72 || limb < 0.45 || count >= cap) continue;
+      admitted.set(sample.id, true);
+      count += 1;
+    }
+  };
+  fill('crater', 10);
+  fill('maria', 6);
+
+  const occupied: Box[] = [];
+  const nudge = new Map<string, { nx: number; ny: number; text: boolean }>();
+  for (const sample of ranked) {
+    if (sample.kind !== 'landing') continue;
+    const limb = smoothstep(LIMB_LO, LIMB_HI, sample.facing);
+    if (limb < 0.08 || sample.facing <= 0.02) {
+      nudge.set(sample.id, { nx: 0, ny: 0, text: false });
+      continue;
+    }
+    const box = visualBox(sample.x, sample.y, sample.w, sample.h, 0, 0);
+    const marker = { x: sample.x - 6, y: sample.y - 6, w: 12, h: 12 };
+    const text = inside(box, bounds) && !occupied.some((other) => boxesOverlap(box, other));
+    if (text) occupied.push(box);
+    occupied.push(marker);
+    nudge.set(sample.id, { nx: 0, ny: 0, text });
+  }
+  for (const sample of ranked) {
+    if (sample.kind === 'landing') continue;
+    const old = prev?.get(sample.id);
+    let nx = !reset && old ? old.nx : 0;
+    let ny = !reset && old ? old.ny : 0;
+    const opacity = !reset && old ? old.opacity : 0;
+    const show = admitted.get(sample.id) === true && sample.facing > 0.02;
+    const current = visualBox(sample.x, sample.y, sample.w, sample.h, nx, ny);
+    const currentOk = show && inside(current, bounds) && !occupied.some((other) => boxesOverlap(current, other));
+    if (currentOk) {
+      occupied.push(current);
+    } else if (show && opacity >= 0.05) {
+      admitted.set(sample.id, false);
+    } else if (show) {
+      let found = false;
+      for (const [dx, dy] of NUDGES) {
+        const box = visualBox(sample.x, sample.y, sample.w, sample.h, dx, dy);
+        if (!inside(box, bounds) || occupied.some((other) => boxesOverlap(box, other))) continue;
+        nx = dx;
+        ny = dy;
+        found = true;
+        occupied.push(box);
+        break;
+      }
+      if (!found) admitted.set(sample.id, false);
+    }
+    nudge.set(sample.id, { nx, ny, text: admitted.get(sample.id) === true });
+  }
+
+  const state = new Map<string, DiscSticky>();
+  const labels: DiscLabelFrame[] = [];
+  for (const sample of samples) {
+    const old = prev?.get(sample.id);
+    const pick = nudge.get(sample.id) ?? { nx: 0, ny: 0, text: false };
+    const day = sample.kind === 'landing' ? 1 : smoothstep(DAY_LO, DAY_HI, sample.elev);
+    const limb = smoothstep(LIMB_LO, LIMB_HI, sample.facing);
+    const target = sample.kind === 'landing' ? limb : pick.text && sample.elev > 0 ? day * limb : 0;
+    const opacity =
+      reset || !old
+        ? sample.kind !== 'landing' && sample.elev <= 0
+          ? 0
+          : target
+        : sample.kind !== 'landing' && sample.elev <= 0
+          ? 0
+          : approach(old.opacity, target, FADE);
+    const moved = reset || !old ? { x: pick.nx, y: pick.ny } : approachVec(old.nx, old.ny, pick.nx, pick.ny, NUDGE_PX);
+    const nx = moved.x;
+    const ny = moved.y;
+    const text = sample.kind === 'landing' ? pick.text : opacity > 0.02 && pick.text;
+    state.set(sample.id, { opacity, nx, ny, admitted: pick.text, text });
+    labels.push({ id: sample.id, kind: sample.kind, opacity, nx, ny, elev: sample.elev, text });
+  }
+  return { labels, state };
+}
+
 export function createLabels(layer: HTMLElement, project: (lat: number, lon: number) => Projected | null) {
   const pool = new Map<string, HTMLElement>();
   const sizes = new Map<string, { w: number; h: number }>();
   let last: GeoMoonState | null = null;
+  let sticky: Map<string, DiscSticky> | null = null;
+  let stickyMs: number | null = null;
 
   function element(f: Feature): HTMLElement {
     let el = pool.get(f.name);
@@ -163,6 +304,7 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
       dot.className = 'dot';
       el.append(dot);
     }
+    el.style.opacity = '0';
     layer.append(el);
     pool.set(f.name, el);
     return el;
@@ -175,54 +317,54 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
     const height = layer.clientHeight;
     if (width < 2 || height < 2) return;
 
-    const pending: Array<{ item: Drawn; el: HTMLElement; p: Projected }> = [];
-    const seen = new Set<string>();
-    for (const item of choose(geo)) {
-      const p = project(item.feature.lat, item.feature.lon);
-      if (!p) continue;
-      const el = element(item.feature);
-      seen.add(item.feature.name);
-      pending.push({ item, el, p });
+    const pending: Array<{ feature: Feature; el: HTMLElement; p: Projected | null; facing: number; elev: number }> = [];
+    for (const feature of FEATURES) {
+      const el = element(feature);
+      const p = project(feature.lat, feature.lon);
+      const facing = p ? p.facing : separationCos(feature.lat, feature.lon, geo.subearth.lat, geo.subearth.lon);
+      const elev = sunElevationDeg(feature.lat, feature.lon, geo.subsolar);
+      pending.push({ feature, el, p, facing: p ? p.facing : Math.max(0, facing), elev });
     }
-
-    const uncached = pending.filter(({ item }) => !sizes.has(item.feature.name));
+    const uncached = pending.filter(({ feature }) => !sizes.has(feature.name));
     if (uncached.length) {
       const measured = uncached.map(({ el }) => ({ w: el.offsetWidth, h: el.offsetHeight }));
-      uncached.forEach(({ item }, i) => {
-        if (measured[i].w > 0 && measured[i].h > 0) sizes.set(item.feature.name, measured[i]);
+      uncached.forEach(({ feature }, i) => {
+        if (measured[i].w > 0 && measured[i].h > 0) sizes.set(feature.name, measured[i]);
       });
     }
 
-    const candidates: LabelCandidate[] = [];
-    for (const { item, p } of pending) {
-      const size = sizes.get(item.feature.name) ?? { w: 8, h: 14 };
-      const boxes = NUDGES.map(([dx, dy]) => visualBox(p.x, p.y, size.w, size.h, dx, dy));
-      const marker =
-        item.feature.kind === 'landing' ? { x: p.x - 6, y: p.y - 6, w: 12, h: 12 } : undefined;
-      candidates.push({
-        id: item.feature.name,
-        kind: item.feature.kind,
-        priority: item.priority,
-        boxes,
-        marker,
-      });
-    }
-
-    const placed = placeLabels(candidates, { w: width, h: height });
-    for (const { item, el, p } of pending) {
-      const decision = placed.get(item.feature.name);
-      const showText = Boolean(decision?.showText);
-      const nudge = showText ? NUDGES[decision?.boxIndex ?? 0] ?? NUDGES[0] : NUDGES[0];
-      const visible = showText || item.feature.kind === 'landing';
-      el.classList.toggle('dot-only', !showText && item.feature.kind === 'landing');
+    const samples: DiscSample[] = pending.map(({ feature, p, facing, elev }) => {
+      const size = sizes.get(feature.name) ?? { w: 8, h: 14 };
+      return {
+        id: feature.name,
+        kind: feature.kind,
+        x: p ? p.x : 0,
+        y: p ? p.y : 0,
+        facing: p ? facing : 0,
+        elev,
+        w: size.w,
+        h: size.h,
+        priority: feature.kind === 'landing' ? 1000 + feature.rank : feature.size,
+      };
+    });
+    const now = geo.date.getTime();
+    const dt = stickyMs == null ? null : now - stickyMs;
+    const stepped = stepFeatureLabels(samples, sticky, { w: width, h: height }, dt);
+    sticky = stepped.state;
+    stickyMs = now;
+    const byId = new Map(stepped.labels.map((label) => [label.id, label]));
+    for (const { feature, el, p } of pending) {
+      const label = byId.get(feature.name);
+      if (!label || !p) {
+        el.style.opacity = '0';
+        continue;
+      }
+      el.classList.toggle('dot-only', feature.kind === 'landing' && !label.text);
       el.style.left = `${p.x}px`;
       el.style.top = `${p.y}px`;
-      el.style.setProperty('--nudge-x', `${nudge[0]}px`);
-      el.style.setProperty('--nudge-y', `${nudge[1]}px`);
-      el.style.opacity = visible ? String(showText ? item.opacity : Math.min(item.opacity, 0.95)) : '0';
-    }
-    for (const [name, el] of pool) {
-      if (!seen.has(name)) el.style.opacity = '0';
+      el.style.setProperty('--nudge-x', `${label.nx}px`);
+      el.style.setProperty('--nudge-y', `${label.ny}px`);
+      el.style.opacity = String(label.opacity);
     }
   }
 
