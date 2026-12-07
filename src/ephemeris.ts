@@ -118,21 +118,23 @@ export function sunElevationDeg(lat: number, lon: number, subsolar: LonLat): num
   return 90 - Math.acos(c) * RAD;
 }
 
-export function phaseName(ageDays: number): string {
-  const s = SYNODIC_DAYS;
-  const a = ((ageDays % s) + s) % s;
-  const q = s / 4;
-  const dist = (target: number) => {
-    const d = Math.abs(a - target);
-    return target === 0 ? Math.min(d, Math.abs(a - s)) : d;
-  };
-  if (dist(0) < 0.45) return 'New Moon';
-  if (dist(q) < 0.45) return 'First Quarter';
-  if (dist(2 * q) < 0.45) return 'Full Moon';
-  if (dist(3 * q) < 0.45) return 'Last Quarter';
-  if (a < q) return 'Waxing Crescent';
-  if (a < 2 * q) return 'Waxing Gibbous';
-  if (a < 3 * q) return 'Waning Gibbous';
+/** Half-width of a principal phase. 5.5° is about 0.45 d × 12.19°/d, half a day either side of the instant. */
+const QUARTER_WINDOW_DEG = 5.5;
+
+/**
+ * Name the phase from the Sun–Moon ecliptic elongation in degrees (0–360).
+ * 0 new, 90 first quarter, 180 full, 270 last quarter, each within ±5.5°.
+ * Otherwise the quadrant: waxing while elongation is under 180°.
+ */
+export function phaseName(elongationDeg: number): string {
+  const e = ((elongationDeg % 360) + 360) % 360;
+  if (absAngDiff(e, 0) < QUARTER_WINDOW_DEG) return 'New Moon';
+  if (absAngDiff(e, 90) < QUARTER_WINDOW_DEG) return 'First Quarter';
+  if (absAngDiff(e, 180) < QUARTER_WINDOW_DEG) return 'Full Moon';
+  if (absAngDiff(e, 270) < QUARTER_WINDOW_DEG) return 'Last Quarter';
+  if (e < 90) return 'Waxing Crescent';
+  if (e < 180) return 'Waxing Gibbous';
+  if (e < 270) return 'Waning Gibbous';
   return 'Waning Crescent';
 }
 
@@ -255,6 +257,7 @@ export function geocentricMoon(date: Date): GeoMoonState {
   const subearth = subPoint(earthDir, axis);
   const subsolar = subPoint(sunDir, axis);
   const age = ageDays(date);
+  const elongation = ((A.MoonPhase(date) % 360) + 360) % 360;
   const phaseFraction = Math.min(1, Math.max(0, ill.phase_fraction));
   const sunPos = A.SunPosition(date);
   return {
@@ -262,9 +265,9 @@ export function geocentricMoon(date: Date): GeoMoonState {
     phaseFraction,
     phasePercent: phaseFraction * 100,
     phaseAngleDeg: ill.phase_angle,
-    phaseName: phaseName(age),
+    phaseName: phaseName(elongation),
     ageDays: age,
-    waxing: age < SYNODIC_DAYS / 2,
+    waxing: elongation < 180,
     distanceKm: lib.dist_km,
     distanceEarths: lib.dist_km / EARTH_DIAMETER_KM,
     diameterArcsec: lib.diam_deg * 3600,

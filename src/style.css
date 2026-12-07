@@ -56,11 +56,6 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   line-height: 0.95;
   white-space: nowrap;
 }
-#title .sub {
-  margin: 6px 0 0;
-  font-size: 14px;
-  letter-spacing: 0.01em;
-}
 #title .credit {
   margin: 10px 0 0;
   color: #9a9a9a;
@@ -230,7 +225,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   position: absolute;
   top: 12px;
   left: 12px;
-  width: 280px;
+  width: 340px;
   height: 300px;
   z-index: 4;
 }
@@ -489,7 +484,6 @@ dialog button {
   }
   #title { text-align: left; padding: 14px 16px 0; max-width: none; }
   #title h1 { font-size: 34px; }
-  #title .sub { font-size: 13px; }
   .author {
     position: static;
     margin: 8px 0 0;
