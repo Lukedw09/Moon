@@ -26,6 +26,19 @@
             >NASA's Scientific Visualization Studio</a
           >
         </p>
+        <nav class="author" aria-label="Author">
+          <a href="https://lukedw09.com" target="_blank" rel="noopener">lukedw09.com</a>
+          <span class="author-dot" aria-hidden="true">·</span>
+          <a href="https://x.com/lukedw09" target="_blank" rel="noopener">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" focusable="false">
+              <path
+                fill="currentColor"
+                d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.744l7.725-8.835L1.254 2.25H8.08l4.253 5.622L18.244 2.25zm-1.161 17.52h1.833L7.084 4.126H5.117z"
+              />
+            </svg>
+            @lukedw09
+          </a>
+        </nav>
       </header>
 
       <div id="stage">
@@ -67,18 +80,30 @@
         <div class="time-row">
           <button id="day-back" type="button" aria-label="Back one day">−1d</button>
           <button id="hour-back" type="button" aria-label="Back one hour">−1h</button>
-          <input
-            id="scrub"
-            type="range"
-            min="-8784"
-            max="8784"
-            step="1"
-            value="0"
-            aria-label="Time offset from now in hours"
-          />
+          <div class="scrub-row">
+            <input
+              id="scrub"
+              type="range"
+              min="-8784"
+              max="8784"
+              step="1"
+              value="0"
+              aria-label="Time offset from now in hours"
+            />
+          </div>
           <button id="hour-fwd" type="button" aria-label="Forward one hour">+1h</button>
           <button id="day-fwd" type="button" aria-label="Forward one day">+1d</button>
           <button id="now" type="button">Now</button>
+        </div>
+        <div class="play-row">
+          <button id="play" type="button" aria-pressed="false" aria-label="Play time lapse">Play</button>
+          <button id="reverse" type="button" aria-pressed="false" aria-label="Reverse direction">Reverse</button>
+          <div class="speeds" role="group" aria-label="Playback speed">
+            <button type="button" data-rate="3600" aria-pressed="false">1 h/s</button>
+            <button type="button" data-rate="21600" aria-pressed="false">6 h/s</button>
+            <button type="button" data-rate="86400" aria-pressed="true">1 day/s</button>
+            <button type="button" data-rate="604800" aria-pressed="false">1 week/s</button>
+          </div>
         </div>
         <div class="time-meta">
           <span id="live-flag" class="on">Live</span>

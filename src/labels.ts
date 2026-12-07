@@ -1,5 +1,5 @@
 import { separationCos, sunElevationDeg, type GeoMoonState } from './ephemeris';
-import { FEATURES, type Feature } from './features';
+import { FEATURES, type Feature, type FeatureKind } from './features';
 import type { Projected } from './scene';
 
 interface Drawn {
@@ -38,19 +38,118 @@ function choose(geo: GeoMoonState): Drawn[] {
   return ranked;
 }
 
-interface Box {
+export interface Box {
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-function overlaps(a: Box, b: Box): boolean {
-  return !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
+export interface LabelCandidate {
+  id: string;
+  kind: FeatureKind;
+  priority: number;
+  /** Preferred box first. Landings only try the first; other names may nudge. */
+  boxes: Box[];
+  /** Small exclusion around a mission site, kept even when the name is hidden. */
+  marker?: Box;
+}
+
+export interface LabelPlacement {
+  showText: boolean;
+  /** Index into `boxes`, or -1 when the name is hidden. */
+  boxIndex: number;
+}
+
+const GAP = 6;
+
+export function boxesOverlap(a: Box, b: Box, gap = GAP): boolean {
+  return !(a.x + a.w + gap <= b.x || b.x + b.w + gap <= a.x || a.y + a.h + gap <= b.y || b.y + b.h + gap <= a.y);
+}
+
+function inside(box: Box, bounds: { w: number; h: number }): boolean {
+  return box.x >= 1 && box.y >= 1 && box.x + box.w <= bounds.w - 1 && box.y + box.h <= bounds.h - 1;
+}
+
+/**
+ * Greedy screen-space placement. Higher priority claims space first.
+ * Mission sites outrank feature names, so a landing keeps its anchor and a
+ * crater or mare nudges aside or hides.
+ */
+export function placeLabels(
+  items: LabelCandidate[],
+  bounds: { w: number; h: number },
+  limits: { crater: number; maria: number } = { crater: 10, maria: 6 },
+): Map<string, LabelPlacement> {
+  const placed: Box[] = [];
+  const out = new Map<string, LabelPlacement>();
+  let craters = 0;
+  let regions = 0;
+  const ranked = [...items].sort((a, b) => b.priority - a.priority);
+  for (const item of ranked) {
+    const capped =
+      (item.kind === 'crater' && craters >= limits.crater) || (item.kind === 'maria' && regions >= limits.maria);
+    const options = item.kind === 'landing' ? item.boxes.slice(0, 1) : item.boxes;
+    let chosen = -1;
+    if (!capped) {
+      for (let i = 0; i < options.length; i++) {
+        const box = options[i];
+        if (!inside(box, bounds)) continue;
+        if (placed.some((other) => boxesOverlap(box, other))) continue;
+        chosen = i;
+        break;
+      }
+    }
+    if (chosen >= 0) {
+      placed.push(item.boxes[chosen]);
+      if (item.kind === 'crater') craters += 1;
+      if (item.kind === 'maria') regions += 1;
+    }
+    if (item.marker) placed.push(item.marker);
+    out.set(item.id, { showText: chosen >= 0, boxIndex: chosen });
+  }
+  return out;
+}
+
+/** Shifts tried before a lower-priority name is hidden. Kept small so the name stays on its feature. */
+const NUDGES: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -12],
+  [0, 12],
+  [-16, 0],
+  [16, 0],
+  [-14, -12],
+  [14, -12],
+  [-14, 12],
+  [14, 12],
+  [0, -24],
+  [0, 24],
+  [-28, -8],
+  [28, -8],
+  [-28, 10],
+  [28, 10],
+  [0, -40],
+  [0, 40],
+  [-40, 0],
+  [40, 0],
+  [-32, -28],
+  [32, -28],
+  [-32, 28],
+  [32, 28],
+];
+
+function visualBox(anchorX: number, anchorY: number, w: number, h: number, dx: number, dy: number): Box {
+  return {
+    x: anchorX - w / 2 + dx,
+    y: anchorY - h * 1.15 + dy,
+    w,
+    h,
+  };
 }
 
 export function createLabels(layer: HTMLElement, project: (lat: number, lon: number) => Projected | null) {
   const pool = new Map<string, HTMLElement>();
+  const sizes = new Map<string, { w: number; h: number }>();
   let last: GeoMoonState | null = null;
 
   function element(f: Feature): HTMLElement {
@@ -74,34 +173,52 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
     last = geo;
     const width = layer.clientWidth;
     const height = layer.clientHeight;
-    const boxes: Box[] = [];
-    let craters = 0;
-    let regions = 0;
+    if (width < 2 || height < 2) return;
+
+    const pending: Array<{ item: Drawn; el: HTMLElement; p: Projected }> = [];
     const seen = new Set<string>();
     for (const item of choose(geo)) {
       const p = project(item.feature.lat, item.feature.lon);
       if (!p) continue;
       const el = element(item.feature);
       seen.add(item.feature.name);
-      const chars = item.feature.name.length;
-      const w = chars * (item.feature.kind === 'maria' ? 7.4 : 6.5) + 6;
-      const h = 14;
-      const box: Box = { x: p.x - w / 2, y: p.y - 16, w, h };
-      const inside = box.x > 1 && box.y > 1 && box.x + box.w < width - 1 && box.y + h < height - 1;
-      let showText = item.text && inside && !boxes.some((b) => overlaps(b, box));
-      if (showText && item.feature.kind === 'crater') {
-        if (craters >= 10) showText = false;
-        else craters += 1;
-      }
-      if (showText && item.feature.kind === 'maria') {
-        if (regions >= 6) showText = false;
-        else regions += 1;
-      }
-      if (showText) boxes.push(box);
+      pending.push({ item, el, p });
+    }
+
+    const uncached = pending.filter(({ item }) => !sizes.has(item.feature.name));
+    if (uncached.length) {
+      const measured = uncached.map(({ el }) => ({ w: el.offsetWidth, h: el.offsetHeight }));
+      uncached.forEach(({ item }, i) => {
+        if (measured[i].w > 0 && measured[i].h > 0) sizes.set(item.feature.name, measured[i]);
+      });
+    }
+
+    const candidates: LabelCandidate[] = [];
+    for (const { item, p } of pending) {
+      const size = sizes.get(item.feature.name) ?? { w: 8, h: 14 };
+      const boxes = NUDGES.map(([dx, dy]) => visualBox(p.x, p.y, size.w, size.h, dx, dy));
+      const marker =
+        item.feature.kind === 'landing' ? { x: p.x - 6, y: p.y - 6, w: 12, h: 12 } : undefined;
+      candidates.push({
+        id: item.feature.name,
+        kind: item.feature.kind,
+        priority: item.priority,
+        boxes,
+        marker,
+      });
+    }
+
+    const placed = placeLabels(candidates, { w: width, h: height });
+    for (const { item, el, p } of pending) {
+      const decision = placed.get(item.feature.name);
+      const showText = Boolean(decision?.showText);
+      const nudge = showText ? NUDGES[decision?.boxIndex ?? 0] ?? NUDGES[0] : NUDGES[0];
       const visible = showText || item.feature.kind === 'landing';
       el.classList.toggle('dot-only', !showText && item.feature.kind === 'landing');
       el.style.left = `${p.x}px`;
       el.style.top = `${p.y}px`;
+      el.style.setProperty('--nudge-x', `${nudge[0]}px`);
+      el.style.setProperty('--nudge-y', `${nudge[1]}px`);
       el.style.opacity = visible ? String(showText ? item.opacity : Math.min(item.opacity, 0.95)) : '0';
     }
     for (const [name, el] of pool) {
