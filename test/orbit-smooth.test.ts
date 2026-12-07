@@ -6,7 +6,9 @@ import {
   orbitFrame,
   orbitLabelsClear,
   orbitTrackStale,
+  stepOrbitFrame,
   type OrbitFrame,
+  type OrbitMotion,
 } from '../src/orbit';
 
 const WIDTH = 340;
@@ -88,5 +90,39 @@ describe('orbit diagram motion', () => {
       expect(maxLabel).toBeLessThan(rate.limitLabel);
       expect(maxRing).toBeLessThan(rate.limitRing);
     }
+  });
+
+  it('does not swap orbit labels at 6 h steps or at the July 2027 crossings', () => {
+    const sweep = (start: number, end: number, step: number) => {
+      let prev: OrbitMotion | null = null;
+      let prevLabels: OrbitMotion['labels'] | null = null;
+      let prevT = start;
+      let maxJump = 0;
+      for (let t = start; t <= end; t += step) {
+        const stepped = stepOrbitFrame(orbitPath(new Date(t)), WIDTH, HEIGHT, measure, prev, prev ? t - prevT : null);
+        if (prevLabels) {
+          for (const label of stepped.frame.labels) {
+            const old = prevLabels.find((item) => item.id === label.id);
+            if (!old) continue;
+            maxJump = Math.max(maxJump, Math.hypot(label.x - old.x, label.y - old.y));
+          }
+        }
+        expect(orbitLabelsClear(stepped.frame, WIDTH, HEIGHT)).toBe(true);
+        prev = stepped.motion;
+        prevLabels = stepped.frame.labels;
+        prevT = t;
+      }
+      return maxJump;
+    };
+    const sixHours = 6 * 3600 * 1000;
+    const across = sweep(Date.UTC(2026, 0, 1), Date.UTC(2028, 11, 31), sixHours);
+    const jul22 = sweep(Date.parse('2027-07-21T18:00:00Z'), Date.parse('2027-07-22T12:00:00Z'), 60 * 1000);
+    const jul31 = sweep(Date.parse('2027-07-30T12:00:00Z'), Date.parse('2027-07-31T12:00:00Z'), 60 * 1000);
+    console.log(
+      `orbit separation: 6h max ${across.toFixed(3)} px, 22 Jul 1-min ${jul22.toFixed(3)} px, 31 Jul 1-min ${jul31.toFixed(3)} px`,
+    );
+    expect(across).toBeLessThan(2);
+    expect(jul22).toBeLessThan(2);
+    expect(jul31).toBeLessThan(2);
   });
 });

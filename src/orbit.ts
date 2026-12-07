@@ -158,41 +158,111 @@ function placeLabel(
   };
 }
 
-function separate(labels: OrbitLabel[], width: number, height: number): void {
-  for (let iter = 0; iter < 12; iter++) {
+function repel(labels: OrbitLabel[]): void {
+  for (let iter = 0; iter < 24; iter++) {
     for (let i = 0; i < labels.length; i++) {
       for (let j = i + 1; j < labels.length; j++) {
         const a = labels[i];
         const b = labels[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const overlapX = (a.w + b.w) / 2 + GAP - Math.abs(dx);
-        const overlapY = (a.h + b.h) / 2 + GAP - Math.abs(dy);
-        if (overlapX <= 0 || overlapY <= 0) continue;
-        if (overlapX < overlapY) {
-          const s = dx === 0 ? 1 : Math.sign(dx);
-          a.x -= (s * overlapX) / 2;
-          b.x += (s * overlapX) / 2;
-        } else {
-          const s = dy === 0 ? 1 : Math.sign(dy);
-          a.y -= (s * overlapY) / 2;
-          b.y += (s * overlapY) / 2;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 1e-3) {
+          const bias = a.id < b.id ? 0.4 : 0.4 + Math.PI;
+          dx = Math.cos(bias) * 1e-3;
+          dy = Math.sin(bias) * 1e-3;
+          dist = 1e-3;
         }
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const span = (a.w / 2 + b.w / 2) * Math.abs(nx) + (a.h / 2 + b.h / 2) * Math.abs(ny) + GAP;
+        const overlap = span - dist;
+        if (overlap <= 0) continue;
+        const push = overlap / 2;
+        a.x -= nx * push;
+        a.y -= ny * push;
+        b.x += nx * push;
+        b.y += ny * push;
       }
     }
+  }
+}
+
+function ringRadiusPx(harm: Harmonic, g: View, lonDeg: number): number {
+  return radiusKm(harm, lonDeg) * g.pxPerKm;
+}
+
+function containLabels(labels: OrbitLabel[], width: number, height: number, g: View, harm: Harmonic): void {
+  for (let pass = 0; pass < 4; pass++) {
+    repel(labels);
     for (const label of labels) {
+      const dx = label.x - g.cx;
+      const dy = label.y - g.cy;
+      const r = Math.hypot(dx, dy) || 1;
+      const lon = mod360((Math.atan2(-dy, dx) * 180) / Math.PI);
+      const minR = ringRadiusPx(harm, g, lon) + HALF_STROKE + 2;
+      if (r < minR) {
+        label.x = g.cx + (dx / r) * minR;
+        label.y = g.cy + (dy / r) * minR;
+      }
       label.x = Math.min(width - MARGIN - label.w / 2, Math.max(MARGIN + label.w / 2, label.x));
       label.y = Math.min(height - MARGIN - label.h / 2, Math.max(MARGIN + label.h / 2, label.y));
     }
   }
 }
 
-export function orbitFrame(
-  path: OrbitPath,
+/** Largest label motion per 6 h of simulated time. Stops a separation flip from jumping in one step. */
+export const ORBIT_LABEL_PX_PER_6H = 1.6;
+export const ORBIT_LABEL_RESET_MS = 36 * 3600 * 1000;
+
+export interface OrbitMotion {
+  labels: OrbitLabel[];
+  ideals: OrbitLabel[];
+}
+
+function cloneLabel(label: OrbitLabel): OrbitLabel {
+  return { ...label, lines: [...label.lines] };
+}
+
+/**
+ * Carry each label's separation offset into the next frame, then repel along
+ * the line between centers. A large time jump snaps to the settled layout.
+ * Otherwise the move is capped so a side swap cannot happen in one step.
+ */
+export function advanceOrbitLabels(
+  ideals: OrbitLabel[],
   width: number,
   height: number,
-  measure: (text: string) => number,
-): OrbitFrame {
+  g: View,
+  harm: Harmonic,
+  prev: OrbitMotion | null,
+  dtMs: number | null,
+): OrbitMotion {
+  const reset = !prev || dtMs == null || Math.abs(dtMs) > ORBIT_LABEL_RESET_MS;
+  const start = ideals.map((ideal) => {
+    if (reset || !prev) return cloneLabel(ideal);
+    const was = prev.labels.find((item) => item.id === ideal.id);
+    const wasIdeal = prev.ideals.find((item) => item.id === ideal.id);
+    if (!was || !wasIdeal) return cloneLabel(ideal);
+    return { ...cloneLabel(ideal), x: ideal.x + (was.x - wasIdeal.x), y: ideal.y + (was.y - wasIdeal.y) };
+  });
+  containLabels(start, width, height, g, harm);
+  if (reset || !prev) return { labels: start, ideals: ideals.map(cloneLabel) };
+  const maxStep = ORBIT_LABEL_PX_PER_6H * (Math.abs(dtMs) / (6 * 3600 * 1000));
+  const labels = start.map((label) => {
+    const old = prev.labels.find((item) => item.id === label.id);
+    if (!old) return label;
+    const dx = label.x - old.x;
+    const dy = label.y - old.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= maxStep || dist === 0) return label;
+    const scale = maxStep / dist;
+    return { ...label, x: old.x + dx * scale, y: old.y + dy * scale };
+  });
+  return { labels, ideals: ideals.map(cloneLabel) };
+}
+
+function buildOrbit(path: OrbitPath, width: number, height: number, measure: (text: string) => number) {
   const g = viewOf(width, height);
   const harm = fitDistance(path);
   const apo = apogeeLon(harm);
@@ -205,15 +275,38 @@ export function orbitFrame(
     ring.push({ x: p.x, y: p.y });
   }
   for (let lon = 0; lon < 360; lon += 10) ringRadii.push(projectLon(lon, radiusKm(harm, lon), g).r);
-
-  const labels = [
+  const ideals = [
     placeLabel('perigee', ['PERIGEE'], peri, radiusKm(harm, peri), g, width, height, measure),
     placeLabel('apogee', ['APOGEE'], apo, radiusKm(harm, apo), g, width, height, measure),
     placeLabel('ascending', ['ASCENDING', 'NODE'], path.ascendingLon, radiusKm(harm, path.ascendingLon), g, width, height, measure),
     placeLabel('descending', ['DESCENDING', 'NODE'], path.descendingLon, radiusKm(harm, path.descendingLon), g, width, height, measure),
   ];
-  separate(labels, width, height);
-  return { labels, ringRadii, ring };
+  return { g, harm, ideals, ring, ringRadii, width, height };
+}
+
+export function orbitFrame(
+  path: OrbitPath,
+  width: number,
+  height: number,
+  measure: (text: string) => number,
+): OrbitFrame {
+  const built = buildOrbit(path, width, height, measure);
+  const labels = built.ideals.map(cloneLabel);
+  containLabels(labels, width, height, built.g, built.harm);
+  return { labels, ringRadii: built.ringRadii, ring: built.ring };
+}
+
+export function stepOrbitFrame(
+  path: OrbitPath,
+  width: number,
+  height: number,
+  measure: (text: string) => number,
+  prev: OrbitMotion | null,
+  dtMs: number | null,
+): { frame: OrbitFrame; motion: OrbitMotion } {
+  const built = buildOrbit(path, width, height, measure);
+  const motion = advanceOrbitLabels(built.ideals, width, height, built.g, built.harm, prev, dtMs);
+  return { frame: { labels: motion.labels, ringRadii: built.ringRadii, ring: built.ring }, motion };
 }
 
 function boxesOverlap(a: OrbitLabel, b: OrbitLabel): boolean {
@@ -251,6 +344,9 @@ export function orbitLabelsClear(frame: OrbitFrame, width: number, height: numbe
 export function createOrbit(canvas: HTMLCanvasElement) {
   let path: OrbitPath | null = null;
   let geo: GeoMoonState | null = null;
+  let motion: OrbitMotion | null = null;
+  let shownMs: number | null = null;
+  let shownSize = '';
 
   function draw(): void {
     if (!path || !geo) return;
@@ -291,7 +387,14 @@ export function createOrbit(canvas: HTMLCanvasElement) {
     ctx.fillText('♈', aries.x, aries.y);
 
     ctx.font = '600 10px "Segoe UI", Helvetica, sans-serif';
-    const frame = orbitFrame(path, w, h, (line) => ctx.measureText(line).width);
+    const sizeKey = `${w}x${h}`;
+    const now = geo.date.getTime();
+    const dt = shownMs == null || sizeKey !== shownSize ? null : now - shownMs;
+    const stepped = stepOrbitFrame(path, w, h, (line) => ctx.measureText(line).width, motion, dt);
+    const frame = stepped.frame;
+    motion = stepped.motion;
+    shownMs = now;
+    shownSize = sizeKey;
 
     const strokeRing = (width: number, color: string) => {
       ctx.beginPath();
