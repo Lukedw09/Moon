@@ -1,0 +1,267 @@
+import './style.css';
+import { createDial } from './dial';
+import {
+  LOS_ANGELES,
+  geocentricMoon,
+  localCircumstances,
+  orbitPath,
+  upcomingQuarters,
+  type GeoMoonState,
+  type LocalMoon,
+  type OrbitPath,
+  type Place,
+  type QuarterEvent,
+} from './ephemeris';
+import { formatOffset } from './format';
+import { createLabels } from './labels';
+import { createOrbit } from './orbit';
+import { paintPhase } from './phase-disk';
+import { createReadout } from './readout';
+import { createScene } from './scene';
+
+const canvas = document.querySelector('#moon') as HTMLCanvasElement;
+const labelLayer = document.querySelector('#labels') as HTMLElement;
+const orbitCanvas = document.querySelector('#orbit-canvas') as HTMLCanvasElement;
+const dialGl = document.querySelector('#dial-gl') as HTMLCanvasElement;
+const dial2d = document.querySelector('#dial-2d') as HTMLCanvasElement;
+const readoutEl = document.querySelector('#readout') as HTMLElement;
+const slider = document.querySelector('#scrub') as HTMLInputElement;
+const liveFlag = document.querySelector('#live-flag') as HTMLElement;
+const offsetLabel = document.querySelector('#offset-label') as HTMLElement;
+const locLabel = document.querySelector('#loc-label') as HTMLElement;
+const locNote = document.querySelector('#loc-note') as HTMLElement;
+const statusEl = document.querySelector('#status') as HTMLElement;
+const distMoon = document.querySelector('#dist-moon') as HTMLCanvasElement;
+const distRoot = document.querySelector('#distance') as HTMLElement;
+const ticks = document.querySelector('#dist-ticks') as HTMLElement;
+
+const MAX_EARTHS = 34;
+for (const ed of [28, 30, 32]) {
+  const tick = document.createElement('div');
+  tick.className = 'tick';
+  tick.style.left = `${(ed / MAX_EARTHS) * 100}%`;
+  const span = document.createElement('span');
+  span.textContent = String(ed);
+  tick.append(span);
+  ticks.append(tick);
+}
+const distCtx = distMoon.getContext('2d')!;
+
+let place: Place = LOS_ANGELES;
+let live = true;
+let pinned: Date | null = null;
+
+function currentDate(): Date {
+  return live || !pinned ? new Date() : pinned;
+}
+
+function setPinned(date: Date): void {
+  live = false;
+  pinned = date;
+}
+
+function goLive(): void {
+  live = true;
+  pinned = null;
+  slider.value = '0';
+}
+
+function syncSlider(): void {
+  const hours = (currentDate().getTime() - Date.now()) / 3600000;
+  const lim = Math.max(8784, Math.ceil(Math.abs(hours)) + 24);
+  slider.min = String(-lim);
+  slider.max = String(lim);
+  if (document.activeElement !== slider) slider.value = String(Math.round(hours));
+}
+
+const queryTime = new URLSearchParams(location.search).get('t');
+if (queryTime) {
+  const parsed = new Date(queryTime);
+  if (!Number.isNaN(parsed.getTime())) setPinned(parsed);
+}
+
+let dirty = true;
+const scene = createScene(canvas, (level) => {
+  document.body.dataset.texture = level;
+  statusEl.hidden = true;
+  dirty = true;
+});
+const labels = createLabels(labelLayer, (lat, lon) => scene.project(lat, lon));
+const orbit = createOrbit(orbitCanvas);
+const dial = createDial(dialGl, dial2d, scene.mesh());
+const readout = createReadout(readoutEl, () => place.label);
+
+let orbitData: OrbitPath | null = null;
+let orbitAt = 0;
+let slowAt = 0;
+let slowKey = '';
+let local: LocalMoon | null = null;
+let quarters: QuarterEvent[] = [];
+
+function refresh(): void {
+  const date = currentDate();
+  let geo: GeoMoonState;
+  try {
+    geo = geocentricMoon(date);
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  scene.update(geo);
+  const key = `${place.label}:${place.latitude.toFixed(3)}:${place.longitude.toFixed(3)}:${Math.round(date.getTime() / 60000)}`;
+  if (!local || key !== slowKey || Date.now() - slowAt > 150) {
+    try {
+      local = localCircumstances(date, place);
+      quarters = upcomingQuarters(date);
+    } catch (err) {
+      console.error(err);
+      local = {
+        altitudeDeg: 0,
+        azimuthDeg: 0,
+        compass: '—',
+        moonrise: null,
+        moonset: null,
+        transit: null,
+      };
+    }
+    slowKey = key;
+    slowAt = Date.now();
+  }
+  const drift = orbitData ? Math.abs(date.getTime() - orbitData.centerMs) : Infinity;
+  if (!orbitData || (drift > 30 * 60 * 1000 && Date.now() - orbitAt > 160)) {
+    orbitData = orbitPath(date);
+    orbitAt = Date.now();
+  } else {
+    orbitData.moon = { lon: geo.eclipticLonDeg, lat: geo.eclipticLatDeg, distKm: geo.distanceKm };
+    orbitData.sunLon = geo.sunEclipticLonDeg;
+  }
+  orbit.set(orbitData, geo);
+  dial.sync(geo);
+  labels.update(geo);
+  readout.update(geo, local, quarters, place);
+  const t = Math.min(1, Math.max(0, geo.distanceEarths / MAX_EARTHS));
+  distMoon.style.left = `${t * 100}%`;
+  paintPhase(distCtx, distMoon.width, distMoon.height, geo.phaseAngleDeg, geo.waxing);
+  distRoot.setAttribute(
+    'aria-label',
+    `Earth to Moon distance ${Math.round(geo.distanceKm)} kilometers, ${geo.distanceEarths.toFixed(2)} Earth diameters`,
+  );
+  liveFlag.textContent = live ? 'Live' : 'Paused';
+  liveFlag.classList.toggle('on', live);
+  offsetLabel.textContent = formatOffset(date.getTime() - Date.now());
+  locLabel.textContent = place.label;
+  syncSlider();
+  document.body.dataset.ready = '1';
+  dirty = true;
+}
+
+function requestLocation(announce: boolean): void {
+  if (!navigator.geolocation) {
+    place = LOS_ANGELES;
+    if (announce) locNote.textContent = 'Location is unavailable, so the sky view uses Los Angeles.';
+    refresh();
+    return;
+  }
+  if (announce) locNote.textContent = 'Asking for location…';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const height = Number.isFinite(pos.coords.altitude ?? NaN) ? (pos.coords.altitude as number) : 0;
+      place = {
+        latitude: pos.coords.latitude,
+        longitude: pos.coords.longitude,
+        heightMeters: Math.max(-500, Math.min(9000, height)),
+        label: 'Your location',
+      };
+      locNote.textContent = 'Using your location. It stays on this device.';
+      slowKey = '';
+      refresh();
+    },
+    () => {
+      place = LOS_ANGELES;
+      locNote.textContent = announce
+        ? 'Location was denied, so the sky view uses Los Angeles.'
+        : 'Location stays on this device.';
+      refresh();
+    },
+    { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 },
+  );
+}
+
+document.querySelector('#now')!.addEventListener('click', () => {
+  goLive();
+  refresh();
+});
+document.querySelector('#hour-back')!.addEventListener('click', () => {
+  setPinned(new Date(currentDate().getTime() - 3600000));
+  refresh();
+});
+document.querySelector('#hour-fwd')!.addEventListener('click', () => {
+  setPinned(new Date(currentDate().getTime() + 3600000));
+  refresh();
+});
+document.querySelector('#day-back')!.addEventListener('click', () => {
+  setPinned(new Date(currentDate().getTime() - 86400000));
+  refresh();
+});
+document.querySelector('#day-fwd')!.addEventListener('click', () => {
+  setPinned(new Date(currentDate().getTime() + 86400000));
+  refresh();
+});
+slider.addEventListener('input', () => {
+  setPinned(new Date(Date.now() + Number(slider.value) * 3600000));
+  refresh();
+});
+document.querySelector('#loc-btn')!.addEventListener('click', () => requestLocation(true));
+
+const tabs = document.querySelectorAll<HTMLButtonElement>('#tabs button');
+tabs.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const id = btn.dataset.tab;
+    document.querySelectorAll('.panel').forEach((panel) => {
+      panel.classList.toggle('active', panel.id === id);
+    });
+    tabs.forEach((other) => other.setAttribute('aria-selected', String(other === btn)));
+    requestAnimationFrame(() => {
+      scene.resize();
+      dial.resize();
+      orbit.redraw();
+      labels.layout();
+      dirty = true;
+    });
+  });
+});
+
+const dialog = document.querySelector('#explain') as HTMLDialogElement;
+dialog.addEventListener('click', (event) => {
+  if (event.target === dialog) dialog.close();
+});
+
+const ro = new ResizeObserver(() => {
+  scene.resize();
+  dial.resize();
+  orbit.redraw();
+  labels.layout();
+  dirty = true;
+});
+ro.observe(document.querySelector('#stage')!);
+ro.observe(document.querySelector('#orbit')!);
+ro.observe(document.querySelector('#dial')!);
+
+scene.resize();
+dial.resize();
+requestLocation(false);
+refresh();
+
+let lastLive = 0;
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  if (live && now - lastLive > 1000) {
+    lastLive = now;
+    refresh();
+  }
+  if (!dirty) return;
+  scene.render();
+  if (dial.visible()) dial.render();
+  dirty = false;
+}
+requestAnimationFrame(frame);
