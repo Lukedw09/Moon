@@ -15,7 +15,7 @@ import {
 import { formatLocalClock, formatOffset } from './format';
 import { advanceSimTime, playbackLabel, DEFAULT_PLAYBACK_RATE } from './playback';
 import { createLabels } from './labels';
-import { createOrbit } from './orbit';
+import { createOrbit, orbitTrackStale } from './orbit';
 import { paintPhase } from './phase-disk';
 import { createReadout } from './readout';
 import { createScene } from './scene';
@@ -126,7 +126,6 @@ const dial = createDial(dialGl, dial2d, scene.mesh());
 const readout = createReadout(readoutEl, () => place.label);
 
 let orbitData: OrbitPath | null = null;
-let orbitAt = 0;
 let slowAt = 0;
 let slowKey = '';
 let local: LocalMoon | null = null;
@@ -165,16 +164,13 @@ function refresh(now = performance.now(), forceText = false): void {
     }
     lastTick = now;
   }
-  const drift = orbitData ? Math.abs(date.getTime() - orbitData.centerMs) : Infinity;
-  const orbitGap = playing ? 750 : 160;
-  const orbitDrift = playing ? 6 * 3600000 : 30 * 60 * 1000;
-  if (!orbitData || (drift > orbitDrift && Date.now() - orbitAt > orbitGap)) {
+  if (orbitTrackStale(orbitData ? orbitData.centerMs : null, date.getTime())) {
     orbitData = orbitPath(date);
-    orbitAt = Date.now();
-  } else {
+  } else if (orbitData) {
     orbitData.moon = { lon: geo.eclipticLonDeg, lat: geo.eclipticLatDeg, distKm: geo.distanceKm };
     orbitData.sunLon = geo.sunEclipticLonDeg;
   }
+  if (!orbitData) return;
   orbit.set(orbitData, geo);
   dial.sync(geo);
   labels.update(geo);
