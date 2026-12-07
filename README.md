@@ -27,11 +27,9 @@ Asset URLs are relative, so the same `dist/` works at the root of a host and in 
 
 ## GitHub Pages
 
-Pushes to `main` run `.github/workflows/pages.yml`, which tests, builds, and deploys with GitHub’s Pages actions.
+Pushes to `main` run `.github/workflows/pages.yml`, which tests, builds, and deploys with GitHub’s Pages actions. The workflow grants the token `contents: read`, `pages: write`, and `id-token: write`, and it tries to turn Pages on with `actions/configure-pages` (`enablement: true`).
 
-1. In the repository, open **Settings → Pages**.
-2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
-3. Merge to `main`. The workflow publishes the site.
+GitHub does not let the default `GITHUB_TOKEN` create a Pages site. If this repository has never had Pages switched on, open **Settings → Pages** once and set **Build and deployment → Source** to **GitHub Actions**, then re-run the failed **Deploy GitHub Pages** workflow. You do not need to change **Settings → Actions → General → Workflow permissions**; this workflow sets its own token permissions.
 
 The project site will be at:
 
