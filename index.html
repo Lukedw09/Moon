@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="MoonWatch: live lunar phase, libration, distance, and where to look from your location."
+    />
+    <meta name="application-name" content="MoonWatch" />
+    <meta name="apple-mobile-web-app-title" content="MoonWatch" />
+    <title>MoonWatch</title>
+    <link rel="icon" href="./favicon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="app">
+      <header id="title">
+        <h1>MoonWatch</h1>
+        <p class="sub">Including Libration and Position Angle</p>
+        <p class="credit">
+          Moon imagery and data inspiration:
+          <a href="https://svs.gsfc.nasa.gov/5691" target="_blank" rel="noopener"
+            >NASA's Scientific Visualization Studio</a
+          >
+        </p>
+      </header>
+
+      <div id="stage">
+        <canvas id="moon" aria-label="The Moon as it looks from Earth right now"></canvas>
+        <div id="labels" aria-hidden="true"></div>
+        <p id="status">Loading imagery…</p>
+      </div>
+
+      <div id="distance" role="img" aria-label="Earth to Moon distance">
+        <div class="earth" aria-hidden="true"></div>
+        <div class="track">
+          <div class="line"></div>
+          <div class="ticks" id="dist-ticks"></div>
+          <canvas id="dist-moon" width="36" height="36" aria-hidden="true"></canvas>
+        </div>
+      </div>
+
+      <div id="tabs" role="tablist" aria-label="Diagrams and data">
+        <button type="button" role="tab" data-tab="orbit" aria-selected="false">Orbit</button>
+        <button type="button" role="tab" data-tab="dial" aria-selected="false">Globe</button>
+        <button type="button" role="tab" data-tab="readout" aria-selected="true">Data</button>
+      </div>
+
+      <div id="orbit" class="panel">
+        <canvas id="orbit-canvas" aria-label="Moon orbit seen from above the ecliptic"></canvas>
+      </div>
+      <div id="dial" class="panel">
+        <canvas id="dial-gl"></canvas>
+        <canvas id="dial-2d" aria-label="Sub-Earth point, sub-solar point, and pole position angle"></canvas>
+      </div>
+      <div id="readout" class="panel active"></div>
+
+      <footer id="controls">
+        <div class="loc-row">
+          <span id="loc-label">Los Angeles</span>
+          <button id="loc-btn" type="button">Use my location</button>
+          <span id="loc-note">Location stays on this device.</span>
+        </div>
+        <div class="time-row">
+          <button id="day-back" type="button" aria-label="Back one day">−1d</button>
+          <button id="hour-back" type="button" aria-label="Back one hour">−1h</button>
+          <input
+            id="scrub"
+            type="range"
+            min="-8784"
+            max="8784"
+            step="1"
+            value="0"
+            aria-label="Time offset from now in hours"
+          />
+          <button id="hour-fwd" type="button" aria-label="Forward one hour">+1h</button>
+          <button id="day-fwd" type="button" aria-label="Forward one day">+1d</button>
+          <button id="now" type="button">Now</button>
+        </div>
+        <div class="time-meta">
+          <span id="live-flag" class="on">Live</span>
+          <span id="offset-label">now</span>
+        </div>
+      </footer>
+    </div>
+
+    <dialog id="explain">
+      <form method="dialog">
+        <h2 id="explain-title"></h2>
+        <p id="explain-body"></p>
+        <button value="close">Close</button>
+      </form>
+    </dialog>
+    <noscript>
+      <p class="status">MoonWatch needs JavaScript. The phase and position are computed in your browser.</p>
+    </noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

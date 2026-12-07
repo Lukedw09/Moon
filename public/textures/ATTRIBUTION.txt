@@ -1,0 +1,12 @@
+LROC color map and LOLA elevation map
+NASA Scientific Visualization Studio, CGI Moon Kit
+https://svs.gsfc.nasa.gov/4720
+
+Public domain. Assembled from Lunar Reconnaissance Orbiter Camera (LROC)
+and Lunar Orbiter Laser Altimeter (LOLA) data.
+Visualization by Ernie Wright, NASA Goddard Scientific Visualization Studio.
+
+lroc-2k.jpg is the kit's lroc_color_2k.jpg (2025 color map, 2048×1024, centered on longitude 0).
+lroc-1k.jpg is a reduced copy for the first paint on phones.
+ldem.png is an 8-bit relief image made from ldem_4_uint.tif (LOLA elevation, 4 pixels per degree).
+The LRO mission badge is not included.
