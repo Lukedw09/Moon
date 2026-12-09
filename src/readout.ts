@@ -192,12 +192,15 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
         const block = document.createElement('span');
         block.className = 'when';
         const name = document.createElement('span');
-        name.className = 'local';
-        name.textContent = `${quarter.name}   ${formatLocal(quarter.time)}`;
+        name.className = 'quarter-name';
+        name.textContent = quarter.name;
+        const when = document.createElement('span');
+        when.className = 'quarter-when';
+        when.textContent = formatLocal(quarter.time);
         const ut = document.createElement('span');
         ut.className = 'ut';
         ut.textContent = formatUTShort(quarter.time);
-        block.append(name, ut);
+        block.append(name, when, ut);
         quarterBtn.append(block);
       }
       const nextValue = readoutValue('next', geo, local, quarters);

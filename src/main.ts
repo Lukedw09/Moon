@@ -279,6 +279,7 @@ const tabs = document.querySelectorAll<HTMLButtonElement>('#tabs button');
 tabs.forEach((btn) => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.tab;
+    if (id) document.body.dataset.panel = id;
     document.querySelectorAll('.panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === id);
     });
@@ -288,6 +289,7 @@ tabs.forEach((btn) => {
       dial.resize();
       orbit.redraw();
       labels.layout();
+      dockControls();
       dirty = true;
     });
   });
@@ -298,11 +300,34 @@ dialog.addEventListener('click', (event) => {
   if (event.target === dialog) dialog.close();
 });
 
+const controlsEl = document.querySelector('#controls') as HTMLElement;
+const phoneDockQuery = window.matchMedia('(max-width: 860px)');
+const narrowBarQuery = window.matchMedia('(max-width: 429px)');
+
+function dockControls(): void {
+  const sideColumn = phoneDockQuery.matches && !(narrowBarQuery.matches && document.body.dataset.panel !== 'readout');
+  if (!sideColumn) {
+    controlsEl.classList.remove('dock');
+    return;
+  }
+  const panel = document.querySelector('.panel.active') as HTMLElement | null;
+  const margin = 8;
+  const anchor = panel ? panel.getBoundingClientRect().top : margin;
+  controlsEl.classList.add('dock');
+  controlsEl.style.setProperty('--dock-top', `${Math.max(margin, Math.round(anchor))}px`);
+}
+
+window.addEventListener('scroll', dockControls, { passive: true });
+window.addEventListener('resize', dockControls);
+phoneDockQuery.addEventListener('change', dockControls);
+narrowBarQuery.addEventListener('change', dockControls);
+
 const ro = new ResizeObserver(() => {
   scene.resize();
   dial.resize();
   orbit.redraw();
   labels.layout();
+  dockControls();
   dirty = true;
 });
 ro.observe(document.querySelector('#stage')!);
@@ -311,6 +336,7 @@ ro.observe(document.querySelector('#dial')!);
 
 scene.resize();
 dial.resize();
+dockControls();
 requestLocation(false);
 refresh(performance.now(), true);
 
