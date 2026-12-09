@@ -498,8 +498,8 @@ dialog button {
         #000 90%
       );
   }
-  /* The footer controls move into the empty column beside the active panel.
-     They stick inside that row, so they stay on screen while the data scrolls. */
+  /* The footer controls sit in the column beside the active panel. A dock
+     class pins that card to the viewport for the rest of the page scroll. */
   #app {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 164px;
@@ -583,7 +583,7 @@ dialog button {
     margin: 0 0 8px 12px;
   }
   #readout.active {
-    padding: 2px 0 96px 10px;
+    padding: 2px 0 20px 10px;
     overflow: visible;
     max-height: none;
     scrollbar-gutter: auto;
@@ -597,6 +597,8 @@ dialog button {
     overflow-wrap: break-word;
   }
   #controls {
+    display: flex;
+    flex-direction: column;
     position: sticky;
     top: max(8px, env(safe-area-inset-top));
     align-self: start;
@@ -609,11 +611,33 @@ dialog button {
     padding: 8px 6px;
     scrollbar-width: thin;
   }
+  /* Follow the column until it reaches the top, then stay there for the
+     rest of the page. The column width stays reserved, so the card does not
+     cover the readout. */
+  #controls.dock {
+    position: fixed;
+    top: max(var(--dock-top, 8px), env(safe-area-inset-top));
+    right: 6px;
+    bottom: auto;
+    left: auto;
+    width: 158px;
+    margin: 0;
+    z-index: 6;
+    max-height: min(
+      calc(100dvh - max(8px, env(safe-area-inset-top)) - 8px),
+      var(--dock-max, 100dvh)
+    );
+  }
+  .time-row { order: 1; }
+  .play-row { order: 2; }
+  .time-meta { order: 3; }
   .loc-row {
+    order: 4;
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
-    margin-bottom: 8px;
+    margin-top: 8px;
+    margin-bottom: 0;
   }
   #loc-label { font-size: 13px; line-height: 1.2; }
   #loc-note { font-size: 11px; line-height: 1.3; }

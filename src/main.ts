@@ -289,6 +289,7 @@ tabs.forEach((btn) => {
       dial.resize();
       orbit.redraw();
       labels.layout();
+      dockControls();
       dirty = true;
     });
   });
@@ -299,11 +300,41 @@ dialog.addEventListener('click', (event) => {
   if (event.target === dialog) dialog.close();
 });
 
+const controlsEl = document.querySelector('#controls') as HTMLElement;
+const phoneDockQuery = window.matchMedia('(max-width: 860px)');
+const narrowBarQuery = window.matchMedia('(max-width: 429px)');
+
+function dockControls(): void {
+  const sideColumn = phoneDockQuery.matches && !(narrowBarQuery.matches && document.body.dataset.panel !== 'readout');
+  if (!sideColumn) {
+    controlsEl.classList.remove('dock');
+    return;
+  }
+  const panel = document.querySelector('.panel.active') as HTMLElement | null;
+  const margin = 8;
+  const anchor = panel ? panel.getBoundingClientRect().top : margin;
+  controlsEl.classList.add('dock');
+  const viewport = window.innerHeight;
+  const scrollRoom = document.documentElement.scrollHeight - viewport;
+  const top = Math.max(margin, Math.round(anchor));
+  // A short page cannot scroll the card into view, so the box stays in the
+  // column and the card scrolls inside itself.
+  const maxHeight = scrollRoom > margin ? viewport - margin * 2 : Math.max(180, viewport - margin - top);
+  controlsEl.style.setProperty('--dock-top', `${top}px`);
+  controlsEl.style.setProperty('--dock-max', `${maxHeight}px`);
+}
+
+window.addEventListener('scroll', dockControls, { passive: true });
+window.addEventListener('resize', dockControls);
+phoneDockQuery.addEventListener('change', dockControls);
+narrowBarQuery.addEventListener('change', dockControls);
+
 const ro = new ResizeObserver(() => {
   scene.resize();
   dial.resize();
   orbit.redraw();
   labels.layout();
+  dockControls();
   dirty = true;
 });
 ro.observe(document.querySelector('#stage')!);
@@ -312,6 +343,7 @@ ro.observe(document.querySelector('#dial')!);
 
 scene.resize();
 dial.resize();
+dockControls();
 requestLocation(false);
 refresh(performance.now(), true);
 
