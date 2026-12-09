@@ -314,14 +314,7 @@ function dockControls(): void {
   const margin = 8;
   const anchor = panel ? panel.getBoundingClientRect().top : margin;
   controlsEl.classList.add('dock');
-  const viewport = window.innerHeight;
-  const scrollRoom = document.documentElement.scrollHeight - viewport;
-  const top = Math.max(margin, Math.round(anchor));
-  // A short page cannot scroll the card into view, so the box stays in the
-  // column and the card scrolls inside itself.
-  const maxHeight = scrollRoom > margin ? viewport - margin * 2 : Math.max(180, viewport - margin - top);
-  controlsEl.style.setProperty('--dock-top', `${top}px`);
-  controlsEl.style.setProperty('--dock-max', `${maxHeight}px`);
+  controlsEl.style.setProperty('--dock-top', `${Math.max(margin, Math.round(anchor))}px`);
 }
 
 window.addEventListener('scroll', dockControls, { passive: true });

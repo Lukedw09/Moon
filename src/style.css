@@ -597,6 +597,7 @@ dialog button {
     overflow-wrap: break-word;
   }
   #controls {
+    --tap: 36px;
     display: flex;
     flex-direction: column;
     position: sticky;
@@ -604,16 +605,13 @@ dialog button {
     align-self: start;
     z-index: 5;
     width: auto;
-    max-height: calc(100dvh - max(8px, env(safe-area-inset-top)) - 8px);
-    overflow-x: hidden;
-    overflow-y: auto;
     margin: 0 6px calc(8px + env(safe-area-inset-bottom)) 0;
-    padding: 8px 6px;
-    scrollbar-width: thin;
+    padding: 4px 3px;
+    overflow: visible;
   }
   /* Follow the column until it reaches the top, then stay there for the
-     rest of the page. The column width stays reserved, so the card does not
-     cover the readout. */
+     rest of the page. The card is short enough to fit under the tabs with
+     nothing cut off and nothing scrolling inside it. */
   #controls.dock {
     position: fixed;
     top: max(var(--dock-top, 8px), env(safe-area-inset-top));
@@ -623,10 +621,8 @@ dialog button {
     width: 158px;
     margin: 0;
     z-index: 6;
-    max-height: min(
-      calc(100dvh - max(8px, env(safe-area-inset-top)) - 8px),
-      var(--dock-max, 100dvh)
-    );
+    overflow: visible;
+    max-height: none;
   }
   .time-row { order: 1; }
   .play-row { order: 2; }
@@ -635,27 +631,34 @@ dialog button {
     order: 4;
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
-    margin-top: 8px;
+    gap: 1px;
+    margin-top: 3px;
     margin-bottom: 0;
   }
-  #loc-label { font-size: 13px; line-height: 1.2; }
-  #loc-note { font-size: 11px; line-height: 1.3; }
+  #loc-label { font-size: 11px; line-height: 1.15; }
+  #loc-note {
+    font-size: 9px;
+    line-height: 1.15;
+    white-space: nowrap;
+  }
   #loc-btn,
   .time-row button,
   #now,
   .play-row > button,
   .speeds button {
     width: 100%;
-    min-width: 44px;
-    min-height: 44px;
-    padding: 0 6px;
+    min-width: 0;
+    min-height: var(--tap);
+    height: var(--tap);
+    padding: 0 2px;
+    line-height: 1;
+    font-size: 12px;
   }
-  #loc-btn { font-size: 13px; }
+  #loc-btn { font-size: 11px; }
   .time-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
   }
   #day-back { order: 1; }
   #hour-back { order: 2; }
@@ -666,19 +669,20 @@ dialog button {
     align-items: center;
     grid-column: 1 / -1;
     order: 5;
-    min-height: 44px;
-    padding: 0 2px;
+    min-height: var(--tap);
+    height: var(--tap);
+    padding: 0;
   }
   #now {
     grid-column: 1 / -1;
     order: 6;
-    font-size: 14px;
+    font-size: 13px;
   }
-  .time-row button { font-size: 14px; }
+  .time-row button { font-size: 12px; }
   #scrub {
     flex: none;
     width: 100%;
-    height: 44px;
+    height: var(--tap);
     margin: 0;
     background: transparent;
   }
@@ -687,37 +691,43 @@ dialog button {
     background: var(--teal-edge);
     border-radius: 99px;
   }
-  #scrub::-webkit-slider-thumb { margin-top: -8px; }
+  #scrub::-webkit-slider-thumb { margin-top: -6px; }
   #scrub::-moz-range-track {
     height: 4px;
     background: var(--teal-edge);
     border-radius: 99px;
   }
   .play-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    margin-top: 8px;
-  }
-  .play-row > button { font-size: 14px; }
-  .speeds {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px;
+    align-items: stretch;
+    gap: 2px;
+    margin-top: 2px;
+  }
+  .play-row > button { font-size: 12px; }
+  .speeds {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
     width: 100%;
   }
   .speeds button {
-    font-size: 12px;
-    padding: 0 2px;
+    font-size: 11px;
+    padding: 0 1px;
     white-space: nowrap;
   }
   .time-meta {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
-    margin-top: 8px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
   }
-  #live-flag, #offset-label { line-height: 1.3; }
+  #live-flag, #offset-label {
+    font-size: 10px;
+    line-height: 1.1;
+    letter-spacing: 0.04em;
+  }
   /* Phase name on one line, clock on the next, so the zone does not sit alone. */
   .row .v.quarters .quarter-when {
     display: block;
@@ -787,6 +797,7 @@ dialog button {
     width: 100%;
   }
   body:not([data-panel="readout"]) .play-row {
+    display: flex;
     flex-direction: row;
     flex-wrap: wrap;
   }
