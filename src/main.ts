@@ -279,6 +279,7 @@ const tabs = document.querySelectorAll<HTMLButtonElement>('#tabs button');
 tabs.forEach((btn) => {
   btn.addEventListener('click', () => {
     const id = btn.dataset.tab;
+    if (id) document.body.dataset.panel = id;
     document.querySelectorAll('.panel').forEach((panel) => {
       panel.classList.toggle('active', panel.id === id);
     });
