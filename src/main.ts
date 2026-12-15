@@ -12,6 +12,7 @@ import {
   type Place,
   type QuarterEvent,
 } from './ephemeris';
+import { createFavicon } from './favicon';
 import { formatLocalClock, formatOffset } from './format';
 import { advanceSimTime, playbackLabel, DEFAULT_PLAYBACK_RATE } from './playback';
 import { createLabels } from './labels';
@@ -125,6 +126,14 @@ const orbit = createOrbit(orbitCanvas);
 const dial = createDial(dialGl, dial2d, scene.mesh());
 const readout = createReadout(readoutEl, () => place.label);
 
+const favicon = createFavicon({
+  live: () => live && !playing,
+  phase: () => {
+    const geo = geocentricMoon(currentDate());
+    return { phaseAngleDeg: geo.phaseAngleDeg, waxing: geo.waxing };
+  },
+});
+
 let orbitData: OrbitPath | null = null;
 let slowAt = 0;
 let slowKey = '';
@@ -140,6 +149,7 @@ function refresh(now = performance.now(), forceText = false): void {
     console.error(err);
     return;
   }
+  favicon.sync(geo.phaseAngleDeg, geo.waxing);
   scene.update(geo);
   const wantText = forceText || !playing || now - lastTick >= TEXT_MS;
   if (wantText) {
