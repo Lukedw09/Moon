@@ -1,4 +1,4 @@
-import type { GeoMoonState, OrbitPath } from './ephemeris';
+import { earthObserver, type EarthVector, type GeoMoonState, type OrbitPath, type Place } from './ephemeris';
 
 /**
  * Rebuild the tracked orbit once simulated time has moved this far.
@@ -70,6 +70,59 @@ function viewOf(width: number, height: number): View {
     cx: width / 2,
     cy: height / 2 + 6,
     pxPerKm: (Math.min(width, height) / 2 - 36) / 410000,
+  };
+}
+
+/** Earth disk on the orbit diagram, large enough for a location dot on a phone. */
+export function earthDiskRadius(width: number, height: number): number {
+  const span = Math.min(width, height);
+  return Math.max(18, Math.min(26, span * 0.082));
+}
+
+const OBSERVER_MARKER_R = 4.2;
+const OBSERVER_LABEL_OUT = 6;
+const OBSERVER_LABEL_SIDE = 22;
+
+export interface DiskMark {
+  /** Marker center relative to the Earth center. Canvas axes, y down. */
+  x: number;
+  y: number;
+  /** "You" label center, same axes. A fixed offset from the site, so it cannot snap. */
+  labelX: number;
+  labelY: number;
+  /** Component along the sun arrow. Positive means the marker is on the day side. */
+  sunward: number;
+}
+
+/**
+ * Project the observer onto the Earth disk. Screen axes match projectLon:
+ * ecliptic longitude 0 is to the right, 90 is up. The label rides a constant
+ * offset from that point so fast-forward cannot make it jump.
+ */
+export function diskMark(place: EarthVector, sunLonDeg: number, radius: number): DiskMark {
+  const sun = (sunLonDeg * Math.PI) / 180;
+  const sx = Math.cos(sun);
+  const sy = Math.sin(sun);
+  const sunward = place.x * sx + place.y * sy;
+  const horiz = Math.hypot(place.x, place.y);
+  const ux = horiz > 1e-6 ? place.x / horiz : 1;
+  const uy = horiz > 1e-6 ? place.y / horiz : 0;
+  let x = place.x * radius;
+  let y = -place.y * radius;
+  const keep = Math.max(OBSERVER_MARKER_R, radius - OBSERVER_MARKER_R - 1);
+  const dist = Math.hypot(x, y);
+  if (dist > keep) {
+    const scale = keep / dist;
+    x *= scale;
+    y *= scale;
+  }
+  const out = radius + OBSERVER_LABEL_OUT;
+  return {
+    x,
+    y,
+    labelX: ux * out + uy * OBSERVER_LABEL_SIDE,
+    labelY: -uy * out + ux * OBSERVER_LABEL_SIDE,
+    sunward,
   };
 }
 
@@ -341,9 +394,29 @@ export function orbitLabelsClear(frame: OrbitFrame, width: number, height: numbe
   return true;
 }
 
+function fillChip(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+  ctx.fill();
+}
+
 export function createOrbit(canvas: HTMLCanvasElement) {
   let path: OrbitPath | null = null;
   let geo: GeoMoonState | null = null;
+  let where: Place | null = null;
   let motion: OrbitMotion | null = null;
   let shownMs: number | null = null;
   let shownSize = '';
@@ -442,15 +515,52 @@ export function createOrbit(canvas: HTMLCanvasElement) {
     const sunAng = (path.sunLon * Math.PI) / 180;
     const sx = Math.cos(sunAng);
     const sy = -Math.sin(sunAng);
+    const earthR = earthDiskRadius(w, h);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, earthR, 0, Math.PI * 2);
+    ctx.clip();
+    const day = ctx.createLinearGradient(cx - sx * earthR, cy - sy * earthR, cx + sx * earthR, cy + sy * earthR);
+    day.addColorStop(0, '#141228');
+    day.addColorStop(0.36, '#241e48');
+    day.addColorStop(0.48, '#3a5080');
+    day.addColorStop(0.56, '#7eacd4');
+    day.addColorStop(0.78, '#c5daf0');
+    day.addColorStop(1, '#eef4fb');
+    ctx.fillStyle = day;
+    ctx.fillRect(cx - earthR, cy - earthR, earthR * 2, earthR * 2);
+    const gloss = ctx.createRadialGradient(
+      cx - sx * earthR * 0.28,
+      cy - sy * earthR * 0.28,
+      earthR * 0.15,
+      cx,
+      cy,
+      earthR,
+    );
+    gloss.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+    gloss.addColorStop(0.55, 'rgba(255, 255, 255, 0)');
+    gloss.addColorStop(1, 'rgba(6, 8, 24, 0.38)');
+    ctx.fillStyle = gloss;
+    ctx.fillRect(cx - earthR, cy - earthR, earthR * 2, earthR * 2);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(cx, cy, earthR, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(214, 228, 244, 0.9)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    const sunNear = earthR + 5;
+    const sunFar = sunNear + 32;
     ctx.strokeStyle = '#f8f090';
     ctx.fillStyle = '#f8f090';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(cx + sx * 16, cy + sy * 16);
-    ctx.lineTo(cx + sx * 48, cy + sy * 48);
+    ctx.moveTo(cx + sx * sunNear, cy + sy * sunNear);
+    ctx.lineTo(cx + sx * sunFar, cy + sy * sunFar);
     ctx.stroke();
-    const ax = cx + sx * 48;
-    const ay = cy + sy * 48;
+    const ax = cx + sx * sunFar;
+    const ay = cy + sy * sunFar;
     ctx.beginPath();
     ctx.moveTo(ax, ay);
     ctx.lineTo(ax - sx * 7 - sy * 3.5, ay - sy * 7 + sx * 3.5);
@@ -458,17 +568,33 @@ export function createOrbit(canvas: HTMLCanvasElement) {
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(cx + sx * 30, cy + sy * 30, 4.2, 0, Math.PI * 2);
+    ctx.arc(cx + sx * (sunNear + 14), cy + sy * (sunNear + 14), 4.2, 0, Math.PI * 2);
     ctx.fill();
 
-    const earth = ctx.createRadialGradient(cx - 4, cy - 4, 1, cx, cy, 12);
-    earth.addColorStop(0, '#c5e2ff');
-    earth.addColorStop(0.42, '#60a0e0');
-    earth.addColorStop(1, '#4070a0');
-    ctx.fillStyle = earth;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 11, 0, Math.PI * 2);
-    ctx.fill();
+    if (where && geo) {
+      const mark = diskMark(earthObserver(geo.date, where), path.sunLon, earthR);
+      const mx = cx + mark.x;
+      const my = cy + mark.y;
+      ctx.beginPath();
+      ctx.arc(mx, my, OBSERVER_MARKER_R, 0, Math.PI * 2);
+      ctx.fillStyle = '#fcfcfc';
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = '#141228';
+      ctx.stroke();
+
+      const lx = cx + mark.labelX;
+      const ly = cy + mark.labelY;
+      ctx.font = '600 10px "Segoe UI", Helvetica, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const you = 'You';
+      const tw = ctx.measureText(you).width;
+      ctx.fillStyle = 'rgba(10, 12, 28, 0.84)';
+      fillChip(ctx, lx - tw / 2 - 4, ly - 7, tw + 8, 14, 4);
+      ctx.fillStyle = '#fcfcfc';
+      ctx.fillText(you, lx, ly);
+    }
 
     const moon = projectLon(path.moon.lon, path.moon.distKm * Math.cos((path.moon.lat * Math.PI) / 180), g);
     const mr = 7;
@@ -493,9 +619,10 @@ export function createOrbit(canvas: HTMLCanvasElement) {
   }
 
   return {
-    set(next: OrbitPath, state: GeoMoonState) {
+    set(next: OrbitPath, state: GeoMoonState, place: Place) {
       path = next;
       geo = state;
+      where = place;
       draw();
     },
     redraw: draw,

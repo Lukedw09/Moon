@@ -171,7 +171,7 @@ function refresh(now = performance.now(), forceText = false): void {
     orbitData.sunLon = geo.sunEclipticLonDeg;
   }
   if (!orbitData) return;
-  orbit.set(orbitData, geo);
+  orbit.set(orbitData, geo, place);
   dial.sync(geo);
   labels.update(geo);
   const t = Math.min(1, Math.max(0, geo.distanceEarths / MAX_EARTHS));

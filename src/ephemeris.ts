@@ -289,6 +289,30 @@ export function compass(azimuthDeg: number): string {
   return COMPASS[Math.round(a / 22.5) % 16];
 }
 
+export interface EarthVector {
+  /** True ecliptic of date. +X is the March equinox, +Y the June solstice, +Z ecliptic north. */
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Unit vector from the Earth's center to the observer, in the true ecliptic
+ * of date. That is the frame SunPosition uses for the orbit diagram's sun
+ * arrow, so the day side of this vector is the same direction as the arrow.
+ * ObserverVector already rotates the site by Greenwich sidereal time.
+ */
+export function earthObserver(date: Date, place: Place): EarthVector {
+  const lat = Math.min(90, Math.max(-90, place.latitude));
+  const lon = wrap180(place.longitude);
+  const height = Number.isFinite(place.heightMeters) ? place.heightMeters : 0;
+  const observer = new A.Observer(lat, lon, height);
+  const eqd = A.ObserverVector(date, observer, true);
+  const ect = A.RotateVector(A.Rotation_EQD_ECT(date), eqd);
+  const n = Math.hypot(ect.x, ect.y, ect.z) || 1;
+  return { x: ect.x / n, y: ect.y / n, z: ect.z / n };
+}
+
 export function localCircumstances(date: Date, place: Place): LocalMoon {
   const lat = Math.min(90, Math.max(-90, place.latitude));
   const lon = wrap180(place.longitude);
