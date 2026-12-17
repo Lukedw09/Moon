@@ -16,8 +16,15 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  if (url.origin !== self.location.origin) return;
-  if (!url.pathname.includes('/soil/tiles/') && !url.pathname.includes('/soil/data/')) return;
+  if (event.request.method !== 'GET') return;
+  const local =
+    url.origin === self.location.origin &&
+    (url.pathname.includes('/soil/tiles/') || url.pathname.includes('/soil/data/'));
+  const trek =
+    url.hostname === 'trek.nasa.gov' &&
+    url.pathname.includes('/LRO_WAC_Mosaic_Global_303ppd_v02/') &&
+    url.pathname.endsWith('.jpg');
+  if (!local && !trek) return;
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);

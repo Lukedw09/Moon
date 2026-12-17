@@ -1,9 +1,13 @@
 Lunar Soil Explorer data sources
 
 Pictures
-  NASA SVS CGI Moon Kit, 2019 LROC WAC color mosaic with polar fill (lroc_color_poles_8k).
-  Public domain. https://svs.gsfc.nasa.gov/4720/
-  Closest map tiles are about 1.3 km per pixel.
+  Close views: LRO WAC global mosaic, about 100 m per pixel, streamed on demand
+  from NASA/JPL Moon Trek (Solar System Treks).
+  Layer LRO_WAC_Mosaic_Global_303ppd_v02, tile matrix default028mm.
+  https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/WMTSCapabilities.xml
+  Globe and fallback: NASA SVS CGI Moon Kit, 2019 LROC WAC color mosaic with
+  polar fill (lroc_color_poles_8k). Public domain. https://svs.gsfc.nasa.gov/4720/
+  Those base tiles are about 1.3 km per pixel.
 
 Elevation and slope
   LOLA Gridded Data Record LDEM_4, 4 pixels per degree.

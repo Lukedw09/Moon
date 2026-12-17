@@ -15,6 +15,20 @@
   </head>
   <body data-page="soil">
     <canvas id="globe" aria-label="A 3D Moon. Drag to spin, scroll or pinch to zoom, and click the ground for measurements."></canvas>
+    <form id="search" role="search">
+      <label class="sr-only" for="search-input">Search craters, maria, and landing sites</label>
+      <input
+        id="search-input"
+        type="search"
+        role="combobox"
+        autocomplete="off"
+        placeholder="Search the Moon"
+        aria-autocomplete="list"
+        aria-expanded="false"
+        aria-controls="search-list"
+      />
+      <ul id="search-list" role="listbox" hidden></ul>
+    </form>
     <div id="pins"></div>
     <div id="hud">
       <p id="mode">Globe</p>
@@ -23,6 +37,7 @@
     </div>
     <div id="layers" role="group" aria-label="Color overlays"></div>
     <aside id="panel" hidden aria-live="polite"></aside>
+    <p id="credit">Imagery: NASA/JPL Moon Trek and LROC</p>
     <p id="fallback" hidden></p>
     <script type="module" src="/src/soil/main.ts"></script>
   </body>

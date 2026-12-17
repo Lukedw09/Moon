@@ -3,6 +3,7 @@ import { geocentricMoon } from '../ephemeris';
 import { createGlobe } from './globe';
 import { LANDINGS, type LandingSite } from './landings';
 import { placeName, type GazetteerFeature } from './names';
+import { altitudeForDiameterKm, featureType, mountSearch, type SearchItem } from './search';
 import {
   elevationFact,
   formatCoord,
@@ -61,7 +62,25 @@ interface Grids {
 let meta: Meta | null = null;
 let grids: Grids | null = null;
 let names: GazetteerFeature[] = [];
+let catalog: SearchItem[] = LANDINGS.map((site) => ({
+  name: site.name,
+  type: featureType(site.name, 'landing'),
+  lat: site.lat,
+  lon: site.lon,
+  diameterKm: null,
+  landing: true,
+}));
 let picked: { lat: number; lon: number } | null = null;
+
+mountSearch({
+  getItems: () => catalog,
+  onPick(item) {
+    globe.flyTo(item.lat, item.lon, altitudeForDiameterKm(item.diameterKm));
+    const site = item.landing ? LANDINGS.find((landing) => landing.name === item.name) : undefined;
+    if (site) showLanding(site);
+    else showSpot(item.lat, item.lon);
+  },
+});
 
 const globe = createGlobe(canvas, {
   root,
@@ -240,7 +259,7 @@ function showSources(): void {
   const blocks: { h: string; p: string }[] = [
     {
       h: 'Pictures',
-      p: 'NASA Scientific Visualization Studio CGI Moon Kit, the 2019 LROC WAC mosaic with the poles filled from LOLA albedo (lroc_color_poles_8k). Public domain. Shown in neutral gray, with crater relief from the LOLA elevation grid. Closest tiles are about 1.3 km per pixel. https://svs.gsfc.nasa.gov/4720/',
+      p: 'Close views stream the LRO Wide Angle Camera global mosaic, about 100 m per pixel, from NASA/JPL Moon Trek (layer LRO_WAC_Mosaic_Global_303ppd_v02). The globe, and any place those tiles do not load, uses the NASA SVS CGI Moon Kit 2019 LROC WAC mosaic with the poles filled from LOLA albedo (lroc_color_poles_8k), about 1.3 km per pixel. Public domain. Shown in neutral gray, with crater relief from the LOLA elevation grid. https://trek.nasa.gov/moon/ https://svs.gsfc.nasa.gov/4720/',
     },
     {
       h: 'Elevation and slope',
@@ -455,6 +474,24 @@ async function boot(): Promise<void> {
     hydrogen: hydrogen as Uint16Array,
   };
   names = nameFile;
+  catalog = [
+    ...names.map((feature) => ({
+      name: feature.name,
+      type: featureType(feature.name, feature.kind),
+      lat: feature.lat,
+      lon: feature.lon,
+      diameterKm: feature.diameter,
+      landing: false,
+    })),
+    ...LANDINGS.map((site) => ({
+      name: site.name,
+      type: featureType(site.name, 'landing'),
+      lat: site.lat,
+      lon: site.lon,
+      diameterKm: null,
+      landing: true,
+    })),
+  ];
   globe.setRelief(grids.elevation, meta.elevation.width, meta.elevation.height, meta.elevation.scale ?? 1);
   const wanted = query.get('overlay');
   if (wanted && OVERLAYS.some((item) => item.id === wanted)) selectOverlay(wanted);

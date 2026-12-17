@@ -25,6 +25,77 @@ button:focus-visible, a:focus-visible {
   outline-offset: 2px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#search {
+  position: fixed;
+  z-index: 35;
+  top: max(10px, env(safe-area-inset-top));
+  left: calc(max(10px, env(safe-area-inset-left)) + 78px);
+  width: min(340px, calc(100vw - 78px - max(16px, env(safe-area-inset-right)) - max(10px, env(safe-area-inset-left))));
+}
+
+#search input {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(84, 156, 168, 0.55);
+  background: rgba(0, 0, 0, 0.78);
+  color: #fcfcfc;
+  font: inherit;
+  font-size: 16px;
+}
+
+#search input::placeholder { color: #b7b7b7; }
+
+#search-list {
+  margin: 6px 0 0;
+  padding: 4px;
+  list-style: none;
+  max-height: min(46vh, 320px);
+  overflow: auto;
+  border-radius: 14px;
+  background: rgba(7, 11, 18, 0.94);
+  border: 1px solid rgba(84, 156, 168, 0.45);
+}
+
+#search-list[hidden] { display: none; }
+
+#search-list [role='option'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+#search-list [aria-selected='true'] { background: rgba(84, 156, 168, 0.35); }
+
+.search-type {
+  flex: none;
+  color: var(--cream);
+  font-size: 12px;
+}
+
+.search-empty {
+  padding: 8px 10px;
+  color: #c8c8c8;
+}
+
 #globe {
   position: fixed;
   inset: 0;
@@ -228,6 +299,19 @@ body[data-mode="map"] .pin-label { display: block; }
   background: transparent;
 }
 
+#credit {
+  position: fixed;
+  z-index: 5;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+  margin: 0;
+  color: #c8c8c8;
+  font-size: 11px;
+  line-height: 1.3;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
 #fallback {
   position: fixed;
   z-index: 8;
@@ -243,10 +327,13 @@ body[data-mode="map"] .pin-label { display: block; }
 
 @media (max-width: 800px) {
   #hud {
-    top: max(14px, env(safe-area-inset-top));
-    left: 108px;
+    top: calc(max(10px, env(safe-area-inset-top)) + 46px);
+    left: max(12px, env(safe-area-inset-left));
     bottom: auto;
-    max-width: calc(100% - 120px);
+    max-width: calc(100% - 24px);
+  }
+  #credit {
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 52px);
   }
   #hint { display: none; }
   #panel {

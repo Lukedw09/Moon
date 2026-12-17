@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { distanceKm } from './names';
 import { latLonToVec, vecToLatLon, type Vec3 } from './terminator';
 import type { LonLat } from '../ephemeris';
+import { trekIndex, trekLevel, trekTileUrl } from './trek';
 
 const DEG = Math.PI / 180;
 const RADIUS_KM = 1737.4;
@@ -100,6 +102,7 @@ export interface MoonGlobe {
   render(): void;
   mode(): 'Globe' | 'Map';
   altitudeKm(): number;
+  flyTo(nextLat: number, nextLon: number, nextAltKm: number): void;
   dispose(): void;
 }
 
@@ -185,6 +188,9 @@ export function createGlobe(
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const loader = new THREE.TextureLoader();
+  const remoteLoader = new THREE.TextureLoader();
+  remoteLoader.setCrossOrigin('anonymous');
+  const ground = new THREE.Sphere(new THREE.Vector3(), 1);
 
   const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   blank.colorSpace = THREE.NoColorSpace;
@@ -238,6 +244,35 @@ export function createGlobe(
   let altKm = 7800;
   let tilt = 8;
   let dirty = true;
+  let fly: {
+    fromLat: number;
+    fromLon: number;
+    dLon: number;
+    fromAlt: number;
+    toLat: number;
+    toAlt: number;
+    start: number;
+    ms: number;
+  } | null = null;
+
+  function wrap180(value: number): number {
+    return ((value + 180) % 360 + 360) % 360 - 180;
+  }
+
+  function cancelFly(): void {
+    fly = null;
+  }
+
+  function stepFly(): void {
+    if (!fly) return;
+    const t = Math.min(1, (performance.now() - fly.start) / fly.ms);
+    const eased = t * t * (3 - 2 * t);
+    lat = Math.max(-85, Math.min(85, fly.fromLat + (fly.toLat - fly.fromLat) * eased));
+    lon = wrap180(fly.fromLon + fly.dLon * eased);
+    altKm = fly.fromAlt + (fly.toAlt - fly.fromAlt) * eased;
+    dirty = true;
+    if (t >= 1) fly = null;
+  }
 
   const url = (path: string) => new URL(path, opts.root).href;
 
@@ -248,7 +283,7 @@ export function createGlobe(
     dirty = true;
   });
 
-  function ensure(z: number, x: number, y: number): TileRec {
+  function ensure(z: number, x: number, y: number, remote = false): TileRec {
     const nx = 2 << z;
     const xx = ((x % nx) + nx) % nx;
     const key = `${z}/${xx}/${y}`;
@@ -256,14 +291,16 @@ export function createGlobe(
     if (existing) return existing;
     const rec: TileRec = { key, z, x: xx, y, mesh: null, ready: false, failed: false, lastUsed: frame };
     tiles.set(key, rec);
-    loader.load(
-      url(`tiles/wac/${z}/${xx}/${y}.jpg`),
+    const href = remote ? trekTileUrl(z, xx, y) : url(`tiles/wac/${z}/${xx}/${y}.jpg`);
+    const load = remote ? remoteLoader.load.bind(remoteLoader) : loader.load.bind(loader);
+    load(
+      href,
       (tex) => {
         prepTexture(tex);
         const b = bounds(z, xx, y);
-        const seg = z >= 2 ? 6 : 12;
+        const seg = remote ? (z >= 7 ? 2 : 4) : z >= 2 ? 6 : 12;
         const mesh = new THREE.Mesh(patchGeometry(b.west, b.east, b.south, b.north, seg, seg), material(tex));
-        mesh.scale.setScalar(1.0015);
+        mesh.scale.setScalar(remote ? 1.004 : 1.0015);
         mesh.visible = false;
         scene.add(mesh);
         rec.mesh = mesh;
@@ -276,6 +313,32 @@ export function createGlobe(
       },
     );
     return rec;
+  }
+
+  function tilesInView(z: number): { x: number; y: number }[] {
+    const found = new Map<string, { x: number; y: number; km: number }>();
+    const halfHeight = altKm * Math.tan((camera.fov * DEG) / 2);
+    const reach = Math.hypot(halfHeight * Math.max(camera.aspect, 1), halfHeight) * 1.08;
+    for (let sy = -0.92; sy <= 0.92; sy += 0.16) {
+      for (let sx = -0.92; sx <= 0.92; sx += 0.16) {
+        pointer.set(sx, sy);
+        raycaster.setFromCamera(pointer, camera);
+        const hit = raycaster.ray.intersectSphere(ground, new THREE.Vector3());
+        if (!hit) continue;
+        const ll = vecToLatLon({ x: hit.x, y: hit.y, z: hit.z });
+        const km = distanceKm(lat, lon, ll.lat, ll.lon);
+        if (km > reach) continue;
+        const tile = trekIndex(z, ll.lat, ll.lon);
+        if (!tile) continue;
+        const key = `${tile.x},${tile.y}`;
+        const prev = found.get(key);
+        if (!prev || km < prev.km) found.set(key, { x: tile.x, y: tile.y, km });
+      }
+    }
+    return [...found.values()]
+      .sort((a, b) => a.km - b.km)
+      .slice(0, 20)
+      .map(({ x, y }) => ({ x, y }));
   }
 
   function tileCenter(z: number, x: number, y: number): THREE.Vector3 {
@@ -335,20 +398,33 @@ export function createGlobe(
     const wanted = new Set<string>();
     choose(0, 0, 0, wanted);
     choose(0, 1, 0, wanted);
+    const level = trekLevel(
+      ((2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight)) * 1000,
+    );
+    if (level !== null) {
+      for (const tile of tilesInView(level)) {
+        const rec = ensure(level, tile.x, tile.y, true);
+        rec.lastUsed = frame;
+        if (rec.ready) wanted.add(rec.key);
+      }
+    }
     for (const rec of tiles.values()) {
       if (!rec.mesh) continue;
       rec.mesh.visible = wanted.has(rec.key);
     }
-    if (tiles.size > 40) {
+    if (tiles.size > 72) {
       for (const [key, rec] of tiles) {
-        if (wanted.has(key) || frame - rec.lastUsed < 90 || !rec.mesh) continue;
-        scene.remove(rec.mesh);
-        rec.mesh.geometry.dispose();
-        const mat = rec.mesh.material as THREE.ShaderMaterial;
-        (mat.uniforms.uMap.value as THREE.Texture).dispose();
-        mat.dispose();
+        if (wanted.has(key) || frame - rec.lastUsed < 90) continue;
+        if (!rec.mesh && !rec.failed) continue;
+        if (rec.mesh) {
+          scene.remove(rec.mesh);
+          rec.mesh.geometry.dispose();
+          const mat = rec.mesh.material as THREE.ShaderMaterial;
+          (mat.uniforms.uMap.value as THREE.Texture).dispose();
+          mat.dispose();
+        }
         tiles.delete(key);
-        if (tiles.size <= 28) break;
+        if (tiles.size <= 48) break;
       }
     }
   }
@@ -406,6 +482,7 @@ export function createGlobe(
   }
 
   function pan(dx: number, dy: number): void {
+    cancelFly();
     const kmPerPx = (2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight);
     const deg = Math.min(0.45, (kmPerPx / RADIUS_KM) * (180 / Math.PI));
     lon = ((lon - dx * deg + 180) % 360 + 360) % 360 - 180;
@@ -425,6 +502,7 @@ export function createGlobe(
     if (!pointers.has(event.pointerId)) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size >= 2) {
+      cancelFly();
       const dist = pointerSpan();
       if (pinchDist > 0 && dist > 0) {
         altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * (pinchDist / dist)));
@@ -467,6 +545,7 @@ export function createGlobe(
     'wheel',
     (event) => {
       event.preventDefault();
+      cancelFly();
       const factor = Math.exp(event.deltaY * 0.00115);
       altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * factor));
       dirty = true;
@@ -513,6 +592,7 @@ export function createGlobe(
 
   function render(): void {
     frame += 1;
+    stepFly();
     const moving = Math.abs(tilt - (smoothstep(700, 2000, altKm) * 8 + (1 - smoothstep(700, 2000, altKm)) * tiltFor(altKm))) > 0.15;
     if (!dirty && !moving) return;
     updateCamera();
@@ -589,6 +669,34 @@ export function createGlobe(
     render,
     mode: () => (altKm < 450 ? 'Map' : 'Globe'),
     altitudeKm: () => altKm,
+    flyTo(nextLat, nextLon, nextAltKm) {
+      const toLat = Math.max(-85, Math.min(85, nextLat));
+      const toLon = wrap180(nextLon);
+      const toAlt = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, nextAltKm));
+      let dLon = toLon - lon;
+      if (dLon > 180) dLon -= 360;
+      if (dLon < -180) dLon += 360;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduce) {
+        lat = toLat;
+        lon = toLon;
+        altKm = toAlt;
+        fly = null;
+        dirty = true;
+        return;
+      }
+      fly = {
+        fromLat: lat,
+        fromLon: lon,
+        dLon,
+        fromAlt: altKm,
+        toLat,
+        toAlt,
+        start: performance.now(),
+        ms: 700,
+      };
+      dirty = true;
+    },
     dispose() {
       renderer.dispose();
     },
