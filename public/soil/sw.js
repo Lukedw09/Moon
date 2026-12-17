@@ -1,4 +1,4 @@
-const CACHE = 'moonwatch-soil-v1';
+const CACHE = 'moonwatch-soil-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -22,8 +22,9 @@ self.addEventListener('fetch', (event) => {
     (url.pathname.includes('/soil/tiles/') || url.pathname.includes('/soil/data/'));
   const trek =
     url.hostname === 'trek.nasa.gov' &&
-    url.pathname.includes('/LRO_WAC_Mosaic_Global_303ppd_v02/') &&
-    url.pathname.endsWith('.jpg');
+    ((url.pathname.includes('/LRO_WAC_Mosaic_Global_303ppd_v02/') && url.pathname.endsWith('.jpg')) ||
+      url.pathname.includes('/LRO_WAC_Mosaic_NPole60_100m_v02/') ||
+      url.pathname.includes('/LRO_WAC_Mosaic_SPole60_100m_v02/'));
   if (!local && !trek) return;
   event.respondWith(
     (async () => {

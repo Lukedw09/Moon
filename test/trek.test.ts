@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { TREK_LEVEL8_M_PER_PX, tilesWithMargin, trekIndex, trekLevel, trekTileUrl } from '../src/soil/trek';
+import {
+  DATELINE_FADE_PX,
+  EQ_CAP_LAT,
+  TREK_LEVEL8_M_PER_PX,
+  datelineBlend,
+  datelineFade,
+  tilesWithMargin,
+  trekIndex,
+  trekLevel,
+  trekTileUrl,
+  trekTilesForSpan,
+  trekTilesForView,
+} from '../src/soil/trek';
 
 describe('Moon Trek WAC tiles', () => {
   it('builds the WMTS path with row then column', () => {
@@ -37,5 +49,55 @@ describe('Moon Trek WAC tiles', () => {
     expect(trekLevel(660)).toBe(5);
     expect(trekLevel(80)).toBe(8);
     expect(trekLevel(30)).toBe(8);
+  });
+
+  it('covers a date-line view with one solid block, including both edges', () => {
+    const tiles = trekTilesForSpan(5, -2, 2, 180, 12);
+    const xs = new Set(tiles.map((tile) => tile.x));
+    expect(xs.has(0)).toBe(true);
+    expect(xs.has((2 << 5) - 1)).toBe(true);
+    expect(tiles.length).toBeLessThan(40);
+  });
+
+  it('covers a wide polar view with one solid block, and gives up rather than clipping', () => {
+    const cover = trekTilesForView(400, 80, 89.9, 0, 220);
+    expect(cover).not.toBeNull();
+    expect(cover!.tiles.length).toBeLessThanOrEqual(192);
+    expect(cover!.tiles.length).toBeGreaterThan(40);
+    expect(trekTilesForView(400, 80, 89.9, 0, 220, 8)).toBeNull();
+  });
+
+  it('leaves the polar cap to the stereographic mosaic instead of drawing gores', () => {
+    expect(trekTilesForView(80, 86, 89.9, 0, 20)).toBeNull();
+    const cover = trekTilesForView(80, 70, 89, 0, 12);
+    expect(cover).not.toBeNull();
+    for (const tile of cover!.tiles) {
+      const span = 180 / (1 << cover!.z);
+      const south = 90 - (tile.y + 1) * span;
+      expect(south).toBeLessThan(EQ_CAP_LAT);
+    }
+  });
+
+  it('ramps the antimeridian so both edges meet in the middle', () => {
+    expect(datelineFade(0, DATELINE_FADE_PX)).toBe(1);
+    expect(datelineFade(DATELINE_FADE_PX, DATELINE_FADE_PX)).toBe(0);
+    const own = 40;
+    const other = 120;
+    expect(datelineBlend(own, other, 1)).toBeCloseTo((own + other) / 2);
+    expect(datelineBlend(other, own, 1)).toBeCloseTo((own + other) / 2);
+    expect(datelineBlend(own, other, 0)).toBe(own);
+  });
+
+  it('still covers a high-latitude view that fits in one block', () => {
+    const cover = trekTilesForView(80, 72, 73.5, 10, 6, 64);
+    expect(cover).not.toBeNull();
+    expect(cover!.z).toBe(8);
+    expect(cover!.tiles.length).toBeLessThanOrEqual(64);
+    const xs = [...new Set(cover!.tiles.map((tile) => tile.x))].sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i += 1) expect(xs[i] - xs[i - 1]).toBe(1);
+  });
+
+  it('does not ask Trek for a view the local mosaic already resolves', () => {
+    expect(trekTilesForView(2000, -20, 20, 0, 40)).toBeNull();
   });
 });
