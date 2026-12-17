@@ -1,0 +1,704 @@
+import * as THREE from 'three';
+import { distanceKm } from './names';
+import { latLonToVec, vecToLatLon, type Vec3 } from './terminator';
+import type { LonLat } from '../ephemeris';
+import { trekIndex, trekLevel, trekTileUrl } from './trek';
+
+const DEG = Math.PI / 180;
+const RADIUS_KM = 1737.4;
+const MAX_Z = 3;
+const MIN_ALT_KM = 35;
+const MAX_ALT_KM = 14000;
+/** Night fill as a fraction of the gray photo. 0.045 is the full-globe darkness. */
+const NIGHT_FILL_FAR = 0.045;
+/**
+ * At closest zoom. A fully lit pixel is about 1.39× the gray photo, so 0.25
+ * is about 18% of that daylight. Relief swings this a little darker and lighter.
+ */
+const NIGHT_FILL_NEAR = 0.25;
+
+const VERT = `
+varying vec2 vUv;
+varying vec3 vPos;
+void main() {
+  vUv = uv;
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vPos = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}
+`;
+
+const FRAG = `
+uniform sampler2D uMap;
+uniform sampler2D uOverlay;
+uniform sampler2D uHeight;
+uniform float uMix;
+uniform float uBump;
+uniform float uZoom;
+uniform vec2 uTexel;
+uniform vec3 uSun;
+varying vec2 vUv;
+varying vec3 vPos;
+void main() {
+  vec3 p = normalize(vPos);
+  vec3 east = vec3(-p.y, p.x, 0.0);
+  float el = length(east);
+  east = el < 1e-4 ? vec3(1.0, 0.0, 0.0) : east / el;
+  vec3 north = normalize(cross(p, east));
+  float lat = asin(clamp(p.z, -1.0, 1.0));
+  float lon = atan(p.y, p.x);
+  vec2 geo = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
+  float hE = texture2D(uHeight, geo + vec2(uTexel.x, 0.0)).r;
+  float hW = texture2D(uHeight, geo - vec2(uTexel.x, 0.0)).r;
+  float hN = texture2D(uHeight, geo + vec2(0.0, uTexel.y)).r;
+  float hS = texture2D(uHeight, geo - vec2(0.0, uTexel.y)).r;
+  vec3 N = normalize(p - east * (hE - hW) * uBump - north * (hN - hS) * uBump);
+  vec3 sun = normalize(uSun);
+  float mu = dot(N, sun);
+  /* Soft sunlight falloff. The night side stays dark, the way the phase page does. */
+  float day = smoothstep(-0.02, 0.07, mu);
+  vec3 raw = texture2D(uMap, vUv).rgb;
+  float gray = dot(raw, vec3(0.299, 0.587, 0.114));
+  vec3 albedo = vec3(gray);
+  vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * vec3(1.08, 1.02, 0.94) * 1.35;
+  float zoom = clamp(uZoom, 0.0, 1.0);
+  float fill = mix(${NIGHT_FILL_FAR.toFixed(3)}, ${NIGHT_FILL_NEAR.toFixed(3)}, zoom);
+  float facing = clamp(mu * 0.5 + 0.5, 0.0, 1.0);
+  float relief = mix(1.0, mix(0.82, 1.22, facing), zoom);
+  float stretched = clamp((gray - 0.40) * 1.7 + 0.40, 0.04, 0.96);
+  vec3 nightAlbedo = mix(albedo, vec3(stretched), zoom);
+  vec3 photo = mix(nightAlbedo * fill * relief, lit, day);
+  vec3 over = texture2D(uOverlay, geo).rgb;
+  /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
+  float lift = mix(0.8, 1.0, day);
+  vec3 tinted = over * (0.48 + gray * 1.15) * lift;
+  gl_FragColor = vec4(mix(photo, tinted, uMix), 1.0);
+}
+`;
+
+interface TileRec {
+  key: string;
+  z: number;
+  x: number;
+  y: number;
+  mesh: THREE.Mesh | null;
+  ready: boolean;
+  failed: boolean;
+  lastUsed: number;
+}
+
+export interface Projected {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export interface MoonGlobe {
+  setOverlay(url: string | null): void;
+  setSun(subsolar: LonLat): void;
+  setRelief(elev: Int16Array, width: number, height: number, scale: number): void;
+  project(lat: number, lon: number): Projected;
+  resize(): void;
+  render(): void;
+  mode(): 'Globe' | 'Map';
+  altitudeKm(): number;
+  flyTo(nextLat: number, nextLon: number, nextAltKm: number): void;
+  dispose(): void;
+}
+
+function toThree(v: Vec3): THREE.Vector3 {
+  return new THREE.Vector3(v.x, v.y, v.z);
+}
+
+function bounds(z: number, x: number, y: number): { west: number; east: number; north: number; south: number } {
+  const nx = 2 << z;
+  const ny = 1 << z;
+  return {
+    west: -180 + (x / nx) * 360,
+    east: -180 + ((x + 1) / nx) * 360,
+    north: 90 - (y / ny) * 180,
+    south: 90 - ((y + 1) / ny) * 180,
+  };
+}
+
+function patchGeometry(west: number, east: number, south: number, north: number, segX: number, segY: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  for (let y = 0; y <= segY; y++) {
+    const lat = north + ((south - north) * y) / segY;
+    const latR = lat * DEG;
+    const cos = Math.cos(latR);
+    const sin = Math.sin(latR);
+    for (let x = 0; x <= segX; x++) {
+      const lon = west + ((east - west) * x) / segX;
+      const lonR = lon * DEG;
+      positions.push(cos * Math.cos(lonR), cos * Math.sin(lonR), sin);
+      uvs.push(x / segX, 1 - y / segY);
+    }
+  }
+  const stride = segX + 1;
+  for (let y = 0; y < segY; y++) {
+    for (let x = 0; x < segX; x++) {
+      const a = y * stride + x;
+      const b = a + stride;
+      indices.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function prepTexture(tex: THREE.Texture): THREE.Texture {
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 8;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+export function createGlobe(
+  canvas: HTMLCanvasElement,
+  opts: {
+    root: string;
+    onPick: (lat: number, lon: number, x: number, y: number) => void;
+    onMode: (mode: 'Globe' | 'Map') => void;
+  },
+): MoonGlobe {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.001, 20);
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  const loader = new THREE.TextureLoader();
+  const remoteLoader = new THREE.TextureLoader();
+  remoteLoader.setCrossOrigin('anonymous');
+  const ground = new THREE.Sphere(new THREE.Vector3(), 1);
+
+  const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  blank.colorSpace = THREE.NoColorSpace;
+  blank.needsUpdate = true;
+  const flatHeight = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  flatHeight.colorSpace = THREE.NoColorSpace;
+  flatHeight.needsUpdate = true;
+  const shared = {
+    uOverlay: { value: blank as THREE.Texture },
+    uHeight: { value: flatHeight as THREE.Texture },
+    uMix: { value: 0 },
+    uBump: { value: 0 },
+    uZoom: { value: 0 },
+    uTexel: { value: new THREE.Vector2(1, 1) },
+    uSun: { value: new THREE.Vector3(1, 0, 0) },
+  };
+
+  function material(map: THREE.Texture): THREE.ShaderMaterial {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: { value: map },
+        uOverlay: { value: shared.uOverlay.value },
+        uHeight: { value: shared.uHeight.value },
+        uMix: { value: shared.uMix.value },
+        uBump: { value: shared.uBump.value },
+        uZoom: { value: shared.uZoom.value },
+        uTexel: { value: shared.uTexel.value },
+        uSun: { value: shared.uSun.value },
+      },
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      depthWrite: true,
+    });
+    mat.uniforms.uOverlay = shared.uOverlay;
+    mat.uniforms.uHeight = shared.uHeight;
+    mat.uniforms.uMix = shared.uMix;
+    mat.uniforms.uBump = shared.uBump;
+    mat.uniforms.uZoom = shared.uZoom;
+    mat.uniforms.uTexel = shared.uTexel;
+    mat.uniforms.uSun = shared.uSun;
+    mat.polygonOffset = true;
+    mat.polygonOffsetFactor = -1;
+    mat.polygonOffsetUnits = -1;
+    return mat;
+  }
+
+  const tiles = new Map<string, TileRec>();
+  let frame = 0;
+  let lat = 12;
+  let lon = 18;
+  let altKm = 7800;
+  let tilt = 8;
+  let dirty = true;
+  let fly: {
+    fromLat: number;
+    fromLon: number;
+    dLon: number;
+    fromAlt: number;
+    toLat: number;
+    toAlt: number;
+    start: number;
+    ms: number;
+  } | null = null;
+
+  function wrap180(value: number): number {
+    return ((value + 180) % 360 + 360) % 360 - 180;
+  }
+
+  function cancelFly(): void {
+    fly = null;
+  }
+
+  function stepFly(): void {
+    if (!fly) return;
+    const t = Math.min(1, (performance.now() - fly.start) / fly.ms);
+    const eased = t * t * (3 - 2 * t);
+    lat = Math.max(-85, Math.min(85, fly.fromLat + (fly.toLat - fly.fromLat) * eased));
+    lon = wrap180(fly.fromLon + fly.dLon * eased);
+    altKm = fly.fromAlt + (fly.toAlt - fly.fromAlt) * eased;
+    dirty = true;
+    if (t >= 1) fly = null;
+  }
+
+  const url = (path: string) => new URL(path, opts.root).href;
+
+  loader.load(url('tiles/preview.jpg'), (tex) => {
+    prepTexture(tex);
+    const mesh = new THREE.Mesh(patchGeometry(-180, 180, -90, 90, 64, 32), material(tex));
+    scene.add(mesh);
+    dirty = true;
+  });
+
+  function ensure(z: number, x: number, y: number, remote = false): TileRec {
+    const nx = 2 << z;
+    const xx = ((x % nx) + nx) % nx;
+    const key = `${z}/${xx}/${y}`;
+    const existing = tiles.get(key);
+    if (existing) return existing;
+    const rec: TileRec = { key, z, x: xx, y, mesh: null, ready: false, failed: false, lastUsed: frame };
+    tiles.set(key, rec);
+    const href = remote ? trekTileUrl(z, xx, y) : url(`tiles/wac/${z}/${xx}/${y}.jpg`);
+    const load = remote ? remoteLoader.load.bind(remoteLoader) : loader.load.bind(loader);
+    load(
+      href,
+      (tex) => {
+        prepTexture(tex);
+        const b = bounds(z, xx, y);
+        const seg = remote ? (z >= 7 ? 2 : 4) : z >= 2 ? 6 : 12;
+        const mesh = new THREE.Mesh(patchGeometry(b.west, b.east, b.south, b.north, seg, seg), material(tex));
+        mesh.scale.setScalar(remote ? 1.004 : 1.0015);
+        mesh.visible = false;
+        scene.add(mesh);
+        rec.mesh = mesh;
+        rec.ready = true;
+        dirty = true;
+      },
+      undefined,
+      () => {
+        rec.failed = true;
+      },
+    );
+    return rec;
+  }
+
+  function tilesInView(z: number): { x: number; y: number }[] {
+    const found = new Map<string, { x: number; y: number; km: number }>();
+    const halfHeight = altKm * Math.tan((camera.fov * DEG) / 2);
+    const reach = Math.hypot(halfHeight * Math.max(camera.aspect, 1), halfHeight) * 1.08;
+    for (let sy = -0.92; sy <= 0.92; sy += 0.16) {
+      for (let sx = -0.92; sx <= 0.92; sx += 0.16) {
+        pointer.set(sx, sy);
+        raycaster.setFromCamera(pointer, camera);
+        const hit = raycaster.ray.intersectSphere(ground, new THREE.Vector3());
+        if (!hit) continue;
+        const ll = vecToLatLon({ x: hit.x, y: hit.y, z: hit.z });
+        const km = distanceKm(lat, lon, ll.lat, ll.lon);
+        if (km > reach) continue;
+        const tile = trekIndex(z, ll.lat, ll.lon);
+        if (!tile) continue;
+        const key = `${tile.x},${tile.y}`;
+        const prev = found.get(key);
+        if (!prev || km < prev.km) found.set(key, { x: tile.x, y: tile.y, km });
+      }
+    }
+    return [...found.values()]
+      .sort((a, b) => a.km - b.km)
+      .slice(0, 20)
+      .map(({ x, y }) => ({ x, y }));
+  }
+
+  function tileCenter(z: number, x: number, y: number): THREE.Vector3 {
+    const b = bounds(z, x, y);
+    return toThree(latLonToVec((b.north + b.south) / 2, (b.west + b.east) / 2));
+  }
+
+  function visible(z: number, x: number, y: number): boolean {
+    const b = bounds(z, x, y);
+    const samples = [
+      [(b.north + b.south) / 2, (b.west + b.east) / 2],
+      [b.north, b.west],
+      [b.north, b.east],
+      [b.south, b.west],
+      [b.south, b.east],
+      [(b.north + b.south) / 2, b.west],
+      [(b.north + b.south) / 2, b.east],
+    ];
+    return samples.some(([la, lo]) => {
+      const p = latLonToVec(la, lo);
+      return p.x * camera.position.x + p.y * camera.position.y + p.z * camera.position.z > 0.02;
+    });
+  }
+
+  function tilePixels(z: number, x: number, y: number): number {
+    const center = tileCenter(z, x, y);
+    const dist = Math.max(0.05, camera.position.distanceTo(center));
+    const angular = ((bounds(z, x, y).north - bounds(z, x, y).south) * Math.PI) / 180;
+    const fov = camera.fov * DEG;
+    return (angular / (2 * Math.tan(fov / 2)) / dist) * canvas.clientHeight;
+  }
+
+  function choose(z: number, x: number, y: number, wanted: Set<string>): void {
+    const nx = 2 << z;
+    const xx = ((x % nx) + nx) % nx;
+    if (y < 0 || y >= 1 << z) return;
+    if (!visible(z, xx, y)) return;
+    const rec = ensure(z, xx, y);
+    rec.lastUsed = frame;
+    const refine = z < MAX_Z && rec.ready && tilePixels(z, xx, y) > 560;
+    if (refine) {
+      const kids = [
+        [xx * 2, y * 2],
+        [xx * 2 + 1, y * 2],
+        [xx * 2, y * 2 + 1],
+        [xx * 2 + 1, y * 2 + 1],
+      ].map(([cx, cy]) => ensure(z + 1, cx, cy));
+      if (kids.every((kid) => kid.ready)) {
+        for (const kid of kids) choose(kid.z, kid.x, kid.y, wanted);
+        return;
+      }
+    }
+    if (rec.ready) wanted.add(rec.key);
+  }
+
+  function syncTiles(): void {
+    const wanted = new Set<string>();
+    choose(0, 0, 0, wanted);
+    choose(0, 1, 0, wanted);
+    const level = trekLevel(
+      ((2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight)) * 1000,
+    );
+    if (level !== null) {
+      for (const tile of tilesInView(level)) {
+        const rec = ensure(level, tile.x, tile.y, true);
+        rec.lastUsed = frame;
+        if (rec.ready) wanted.add(rec.key);
+      }
+    }
+    for (const rec of tiles.values()) {
+      if (!rec.mesh) continue;
+      rec.mesh.visible = wanted.has(rec.key);
+    }
+    if (tiles.size > 72) {
+      for (const [key, rec] of tiles) {
+        if (wanted.has(key) || frame - rec.lastUsed < 90) continue;
+        if (!rec.mesh && !rec.failed) continue;
+        if (rec.mesh) {
+          scene.remove(rec.mesh);
+          rec.mesh.geometry.dispose();
+          const mat = rec.mesh.material as THREE.ShaderMaterial;
+          (mat.uniforms.uMap.value as THREE.Texture).dispose();
+          mat.dispose();
+        }
+        tiles.delete(key);
+        if (tiles.size <= 48) break;
+      }
+    }
+  }
+
+  function basis(atLat: number, atLon: number): { radial: THREE.Vector3; north: THREE.Vector3; east: THREE.Vector3 } {
+    const radial = toThree(latLonToVec(atLat, atLon)).normalize();
+    const pole = new THREE.Vector3(0, 0, 1);
+    const east = new THREE.Vector3().crossVectors(pole, radial);
+    if (east.lengthSq() < 1e-8) east.set(0, 1, 0);
+    east.normalize();
+    const north = new THREE.Vector3().crossVectors(radial, east).normalize();
+    return { radial, north, east };
+  }
+
+  function tiltFor(altitude: number): number {
+    return 5 + smoothstep(220, 1500, altitude) * 58;
+  }
+
+  function updateCamera(): void {
+    const far = smoothstep(700, 2000, altKm);
+    const wantedTilt = far * 8 + (1 - far) * tiltFor(altKm);
+    tilt += (wantedTilt - tilt) * 0.12;
+    const { radial, north } = basis(lat, lon);
+    const tiltRad = tilt * DEG;
+    const offset = radial
+      .clone()
+      .multiplyScalar(Math.cos(tiltRad))
+      .add(north.clone().multiplyScalar(-Math.sin(tiltRad)))
+      .normalize()
+      .multiplyScalar(altKm / RADIUS_KM);
+    const camPos = radial.clone().add(offset);
+    if (camPos.length() < 1.012) camPos.setLength(1.012);
+    camera.position.copy(camPos);
+    camera.up.copy(north);
+    // Far away, look at the center so the whole disk sits in the frame.
+    camera.lookAt(radial.clone().multiplyScalar(1 - far));
+    const near = 1 - smoothstep(MIN_ALT_KM, 2400, altKm);
+    shared.uZoom.value = near * near * (3 - 2 * near);
+    const clearance = camPos.length() - 1;
+    camera.near = Math.max(0.00035, clearance * 0.06);
+    camera.far = camPos.length() + 4;
+    camera.updateProjectionMatrix();
+  }
+
+  const pointers = new Map<number, { x: number; y: number }>();
+  let dragX = 0;
+  let dragY = 0;
+  let moved = 0;
+  let pinchDist = 0;
+
+  function pointerSpan(): number {
+    const pts = [...pointers.values()];
+    if (pts.length < 2) return 0;
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+
+  function pan(dx: number, dy: number): void {
+    cancelFly();
+    const kmPerPx = (2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight);
+    const deg = Math.min(0.45, (kmPerPx / RADIUS_KM) * (180 / Math.PI));
+    lon = ((lon - dx * deg + 180) % 360 + 360) % 360 - 180;
+    lat = Math.max(-85, Math.min(85, lat + dy * deg));
+    dirty = true;
+  }
+
+  canvas.addEventListener('pointerdown', (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    dragX = event.clientX;
+    dragY = event.clientY;
+    moved = 0;
+    pinchDist = pointerSpan();
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size >= 2) {
+      cancelFly();
+      const dist = pointerSpan();
+      if (pinchDist > 0 && dist > 0) {
+        altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * (pinchDist / dist)));
+      }
+      pinchDist = dist;
+      moved = 20;
+      dirty = true;
+      return;
+    }
+    const dx = event.clientX - dragX;
+    const dy = event.clientY - dragY;
+    dragX = event.clientX;
+    dragY = event.clientY;
+    moved += Math.hypot(dx, dy);
+    pan(dx, dy);
+  });
+  function endPointer(event: PointerEvent): void {
+    pointers.delete(event.pointerId);
+    pinchDist = pointerSpan();
+    if (event.type === 'pointerup' && moved < 7 && pointers.size === 0) {
+      const rect = canvas.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      pointer.x = (x / rect.width) * 2 - 1;
+      pointer.y = -(y / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3());
+      if (hit) {
+        const ll = vecToLatLon({ x: hit.x, y: hit.y, z: hit.z });
+        opts.onPick(ll.lat, ll.lon, x, y);
+      }
+    }
+  }
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', (event) => {
+    pointers.delete(event.pointerId);
+    pinchDist = pointerSpan();
+  });
+  canvas.addEventListener(
+    'wheel',
+    (event) => {
+      event.preventDefault();
+      cancelFly();
+      const factor = Math.exp(event.deltaY * 0.00115);
+      altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * factor));
+      dirty = true;
+    },
+    { passive: false },
+  );
+  window.addEventListener('keydown', (event) => {
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY') return;
+    const step = event.shiftKey ? 48 : 24;
+    if (event.key === 'ArrowLeft') pan(-step, 0);
+    else if (event.key === 'ArrowRight') pan(step, 0);
+    else if (event.key === 'ArrowUp') pan(0, -step);
+    else if (event.key === 'ArrowDown') pan(0, step);
+    else if (event.key === '+' || event.key === '=') {
+      altKm = Math.max(MIN_ALT_KM, altKm / 1.25);
+      dirty = true;
+    } else if (event.key === '-' || event.key === '_') {
+      altKm = Math.min(MAX_ALT_KM, altKm * 1.25);
+      dirty = true;
+    } else return;
+    event.preventDefault();
+  });
+
+  const query = new URLSearchParams(location.search);
+  const qLat = Number(query.get('lat'));
+  const qLon = Number(query.get('lon'));
+  const qAlt = Number(query.get('alt'));
+  if (Number.isFinite(qLat)) lat = Math.max(-85, Math.min(85, qLat));
+  if (Number.isFinite(qLon)) lon = ((qLon + 180) % 360 + 360) % 360 - 180;
+  if (Number.isFinite(qAlt) && qAlt > 0) altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, qAlt));
+
+  function resize(): void {
+    const mobile = window.matchMedia('(max-width: 800px)').matches;
+    const ratio = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+    camera.aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    camera.updateProjectionMatrix();
+    dirty = true;
+  }
+
+  let lastMode: 'Globe' | 'Map' | null = null;
+
+  function render(): void {
+    frame += 1;
+    stepFly();
+    const moving = Math.abs(tilt - (smoothstep(700, 2000, altKm) * 8 + (1 - smoothstep(700, 2000, altKm)) * tiltFor(altKm))) > 0.15;
+    if (!dirty && !moving) return;
+    updateCamera();
+    syncTiles();
+    renderer.render(scene, camera);
+    dirty = moving;
+    const mode = altKm < 450 ? 'Map' : 'Globe';
+    if (mode !== lastMode) {
+      lastMode = mode;
+      opts.onMode(mode);
+    }
+  }
+
+  return {
+    setOverlay(overlayUrl) {
+      if (!overlayUrl) {
+        shared.uMix.value = 0;
+        dirty = true;
+        return;
+      }
+      loader.load(url(overlayUrl), (tex) => {
+        prepTexture(tex);
+        tex.generateMipmaps = false;
+        tex.minFilter = THREE.LinearFilter;
+        shared.uOverlay.value = tex;
+        shared.uMix.value = 1;
+        dirty = true;
+      });
+    },
+    setSun(next) {
+      shared.uSun.value.copy(toThree(latLonToVec(next.lat, next.lon)));
+      dirty = true;
+    },
+    setRelief(elev, width, height, scale) {
+      const data = new Uint8Array(width * height * 4);
+      for (let row = 0; row < height; row++) {
+        const src = row * width;
+        const dstRow = height - 1 - row;
+        for (let col = 0; col < width; col++) {
+          const meters = elev[src + col] * scale;
+          const t = Math.max(0, Math.min(255, Math.round(((meters + 9000) / 20000) * 255)));
+          const dst = (dstRow * width + col) * 4;
+          data[dst] = t;
+          data[dst + 1] = t;
+          data[dst + 2] = t;
+          data[dst + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(data, width, height);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      shared.uHeight.value = tex;
+      shared.uTexel.value.set(1 / width, 1 / height);
+      shared.uBump.value = 2.2;
+      dirty = true;
+    },
+    project(atLat, atLon) {
+      const v = toThree(latLonToVec(atLat, atLon));
+      const facing = v.x * camera.position.x + v.y * camera.position.y + v.z * camera.position.z;
+      const projected = v.clone().project(camera);
+      return {
+        x: (projected.x * 0.5 + 0.5) * canvas.clientWidth,
+        y: (-projected.y * 0.5 + 0.5) * canvas.clientHeight,
+        visible: facing > 0.08 && projected.z < 1,
+      };
+    },
+    resize,
+    render,
+    mode: () => (altKm < 450 ? 'Map' : 'Globe'),
+    altitudeKm: () => altKm,
+    flyTo(nextLat, nextLon, nextAltKm) {
+      const toLat = Math.max(-85, Math.min(85, nextLat));
+      const toLon = wrap180(nextLon);
+      const toAlt = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, nextAltKm));
+      let dLon = toLon - lon;
+      if (dLon > 180) dLon -= 360;
+      if (dLon < -180) dLon += 360;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduce) {
+        lat = toLat;
+        lon = toLon;
+        altKm = toAlt;
+        fly = null;
+        dirty = true;
+        return;
+      }
+      fly = {
+        fromLat: lat,
+        fromLon: lon,
+        dLon,
+        fromAlt: altKm,
+        toLat,
+        toAlt,
+        start: performance.now(),
+        ms: 700,
+      };
+      dirty = true;
+    },
+    dispose() {
+      renderer.dispose();
+    },
+  };
+}

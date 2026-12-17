@@ -1,0 +1,48 @@
+Lunar Soil Explorer data sources
+
+Pictures
+  Close views: LRO WAC global mosaic, about 100 m per pixel, streamed on demand
+  from NASA/JPL Moon Trek (Solar System Treks).
+  Layer LRO_WAC_Mosaic_Global_303ppd_v02, tile matrix default028mm.
+  https://trek.nasa.gov/tiles/Moon/EQ/LRO_WAC_Mosaic_Global_303ppd_v02/1.0.0/WMTSCapabilities.xml
+  Globe and fallback: NASA SVS CGI Moon Kit, 2019 LROC WAC color mosaic with
+  polar fill (lroc_color_poles_8k). Public domain. https://svs.gsfc.nasa.gov/4720/
+  Those base tiles are about 1.3 km per pixel.
+
+Elevation and slope
+  LOLA Gridded Data Record LDEM_4, 4 pixels per degree.
+  PDS data set LRO-L-LOLA-4-GDR-V1.0. Public domain.
+  Heights are meters above a 1,737.4 km reference sphere (DN × 0.5).
+  The grid is rolled so longitude 0 is at the center, matching the color mosaic.
+  Slope is the centered gradient of that grid, smoothed across about 8 km.
+
+Iron and titanium
+  Lunar Prospector Gamma Ray Spectrometer elemental abundances,
+  5° equal-area pixels. Prettyman et al., JGR, 2006.
+  PDS LP-L-GRS-5-ELEM-ABUNDANCE-V1.0. Values are weight percent FeO and TiO2.
+  One pixel is about 150 km across.
+
+Rock type
+  USGS Unified Geologic Map of the Moon, 1:5,000,000.
+  Fortezzo, Spudis, and Harrel, 2020. CC0.
+  Plain-language kinds group the map unit names. They are not guessed from brightness.
+
+Water ice
+  Lunar Prospector Neutron Spectrometer hydrogen, half-degree bins.
+  Feldman et al., JGR, 2001. Units are ppm hydrogen by weight.
+  This is not a direct detection of ice. Away from ±70° the page says unlikely.
+  "Higher than usual" near the poles means at or above the 95th percentile of
+  hydrogen between 50°S and 50°N on this same map.
+  A crater-scale permanently shadowed region mask is not included.
+
+Names
+  IAU Gazetteer of Planetary Nomenclature, USGS. Public domain.
+  Craters: official center and diameter. Regions: official bounding box.
+
+Day-night line
+  Sub-solar point from astronomy-engine, the same ephemeris as the phase page.
+
+Landing sites
+  IAU Statio coordinates from the gazetteer center-point file where a name exists.
+  Chang'e 6: LROC NAC average 41.6383°S, 153.9856°W (Yue et al., 2024, The Innovation).
+  Other landers use the coordinates already published on the MoonWatch phase map.

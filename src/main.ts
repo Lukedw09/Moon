@@ -1,4 +1,5 @@
 import './style.css';
+import { mountNav } from './nav';
 import { createDial } from './dial';
 import {
   LOS_ANGELES,
@@ -20,6 +21,8 @@ import { createOrbit, orbitTrackStale } from './orbit';
 import { paintPhase } from './phase-disk';
 import { createReadout } from './readout';
 import { createScene } from './scene';
+
+mountNav({ page: 'phase', root: './' });
 
 const canvas = document.querySelector('#moon') as HTMLCanvasElement;
 const labelLayer = document.querySelector('#labels') as HTMLElement;

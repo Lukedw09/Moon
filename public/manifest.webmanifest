@@ -14,5 +14,9 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    { "name": "MoonWatch", "url": "./" },
+    { "name": "Lunar Soil Explorer", "url": "./soil/" }
   ]
 }

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      name="description"
+      content="Lunar Soil Explorer: a Moon globe that flattens as you zoom, with real rock, iron, titanium, elevation, and ice measurements."
+    />
+    <title>Lunar Soil Explorer · MoonWatch</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="../manifest.webmanifest" />
+  </head>
+  <body data-page="soil">
+    <canvas id="globe" aria-label="A 3D Moon. Drag to spin, scroll or pinch to zoom, and click the ground for measurements."></canvas>
+    <form id="search" role="search">
+      <label class="sr-only" for="search-input">Search craters, maria, and landing sites</label>
+      <input
+        id="search-input"
+        type="search"
+        role="combobox"
+        autocomplete="off"
+        placeholder="Search the Moon"
+        aria-autocomplete="list"
+        aria-expanded="false"
+        aria-controls="search-list"
+      />
+      <ul id="search-list" role="listbox" hidden></ul>
+    </form>
+    <div id="pins"></div>
+    <div id="hud">
+      <p id="mode">Globe</p>
+      <p id="hint">Drag to spin. Scroll or pinch to zoom. Up close it becomes a flat map.</p>
+      <p id="term"></p>
+    </div>
+    <div id="layers" role="group" aria-label="Color overlays"></div>
+    <aside id="panel" hidden aria-live="polite"></aside>
+    <p id="credit">Imagery: NASA/JPL Moon Trek and LROC</p>
+    <p id="fallback" hidden></p>
+    <script type="module" src="/src/soil/main.ts"></script>
+  </body>
+</html>
