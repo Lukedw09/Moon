@@ -85,13 +85,14 @@ mountSearch({
 const globe = createGlobe(canvas, {
   root,
   onPick: (lat, lon) => showSpot(lat, lon),
+  onMiss: () => closePanel(),
   onMode: (mode) => {
     modeEl.textContent = mode;
     document.body.dataset.mode = mode === 'Map' ? 'map' : 'globe';
     hintEl.textContent =
       mode === 'Map'
         ? 'The ground is nearly flat. Drag to slide. Click for the rock.'
-        : 'Drag to spin. Scroll or pinch to zoom. Up close it becomes a flat map.';
+        : 'Drag to spin. Scroll or pinch to zoom.';
   },
 });
 
@@ -302,16 +303,18 @@ function showSources(): void {
   openPanel();
 }
 
+function closePanel(): void {
+  panel.hidden = true;
+  document.body.dataset.sheet = 'closed';
+  picked = null;
+}
+
 function closeButton(): HTMLButtonElement {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'text-btn';
   button.textContent = 'Close';
-  button.addEventListener('click', () => {
-    panel.hidden = true;
-    document.body.dataset.sheet = 'closed';
-    picked = null;
-  });
+  button.addEventListener('click', closePanel);
   return button;
 }
 

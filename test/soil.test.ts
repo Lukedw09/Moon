@@ -54,6 +54,20 @@ describe('program links', () => {
   });
 });
 
+describe('landing sites', () => {
+  it('keeps Chang’e 4 on the far side in Von Kármán, not next to Apollo 17', () => {
+    const site = LANDINGS.find((item) => item.name === "Chang'e 4");
+    expect(site).toBeTruthy();
+    expect(site?.lat).toBeLessThan(-40);
+    expect(site?.lon).toBeGreaterThan(170);
+    const apollo17 = LANDINGS.find((item) => item.name === 'Apollo 17');
+    expect(apollo17?.lat).toBeGreaterThan(19);
+    expect(apollo17?.lat).toBeLessThan(21);
+    expect(apollo17?.lon).toBeGreaterThan(30);
+    expect(apollo17?.lon).toBeLessThan(32);
+  });
+});
+
 describe('terminator', () => {
   it('sits 90° from the sub-solar point', () => {
     const subsolar = geocentricMoon(new Date('2026-12-17T12:00:00Z')).subsolar;

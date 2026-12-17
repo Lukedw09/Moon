@@ -113,6 +113,11 @@ button:focus-visible, a:focus-visible {
   pointer-events: auto;
 }
 
+.pin[hidden],
+.pick[hidden] {
+  display: none !important;
+}
+
 .pin {
   display: flex;
   align-items: center;

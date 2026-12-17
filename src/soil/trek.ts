@@ -20,6 +20,40 @@ export function trekTileUrl(z: number, x: number, y: number): string {
   return `https://trek.nasa.gov/tiles/Moon/EQ/${TREK_LAYER}/1.0.0/${TREK_STYLE}/${TREK_MATRIX}/${z}/${y}/${x}.jpg`;
 }
 
+/** The tiles that cover `core`, plus the adjacent ring used while panning. Core tiles stay first. */
+export function tilesWithMargin(
+  core: { x: number; y: number }[],
+  z: number,
+  limit = 80,
+): { x: number; y: number }[] {
+  const nx = 2 << z;
+  const ny = 1 << z;
+  const seen = new Set<string>();
+  const kept: { x: number; y: number }[] = [];
+  for (const tile of core) {
+    const key = `${tile.x},${tile.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(tile);
+  }
+  const ring: { x: number; y: number }[] = [];
+  for (const tile of kept) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        if (dx === 0 && dy === 0) continue;
+        const x = (((tile.x + dx) % nx) + nx) % nx;
+        const y = tile.y + dy;
+        if (y < 0 || y >= ny) continue;
+        const neighbor = `${x},${y}`;
+        if (seen.has(neighbor)) continue;
+        seen.add(neighbor);
+        ring.push({ x, y });
+      }
+    }
+  }
+  return [...kept, ...ring].slice(0, limit);
+}
+
 /** Column and row in the WMTS matrix. Row 0 is the north edge. */
 export function trekIndex(z: number, lat: number, lon: number): { x: number; y: number } | null {
   const nx = 2 << z;
