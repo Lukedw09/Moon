@@ -56,14 +56,19 @@ void main() {
      One shader covers the 8k mosaic and the streamed tiles. */
   float fill = mix(${NIGHT_FILL_FAR.toFixed(3)}, ${NIGHT_FILL_NEAR.toFixed(2)}, zoom);
   float relief = mix(1.0, clamp(1.0 + mu * 0.35, 0.72, 1.22), zoom);
-  float nightScale = fill * relief;
-  float sunScale = pow(max(mu, 0.0), 0.72) * 1.35;
-  /* Smooth maximum. A sunlit slope replaces the fill only once it is brighter,
-     so a shadowed day slope is never darker than the night side. */
-  float w = smoothstep(nightScale - 0.05, nightScale + 0.05, sunScale);
-  float scale = mix(nightScale, max(sunScale, nightScale), w);
-  vec3 tint = mix(vec3(1.0), vec3(1.08, 1.02, 0.94), w);
-  vec3 photo = albedo * scale * tint;
+  float nightRaw = gray * fill * relief;
+  /* Dark mare stays linear. Only the bright tail is compressed, so it cannot hit white. */
+  float extra = max(nightRaw - 0.72, 0.0);
+  float nightLum = min(nightRaw, 0.72) + 0.2 * (1.0 - exp(-extra / 0.35));
+  /* Noon stays brighter than this night fill, including at close zoom. */
+  float sunMul = mix(1.35, ${NIGHT_FILL_NEAR.toFixed(2)} * 1.55, zoom);
+  vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * sunMul * vec3(1.08, 1.02, 0.94);
+  float sunLum = dot(lit, vec3(0.299, 0.587, 0.114));
+  /* Smooth maximum. Sunlight replaces the fill only once it is brighter. */
+  float w = smoothstep(nightLum - 0.04, nightLum + 0.05, sunLum);
+  vec3 photo = mix(vec3(nightLum), lit, w);
+  vec3 excess = max(photo - vec3(0.9), 0.0);
+  photo = min(photo, vec3(0.9)) + vec3(0.09) * (vec3(1.0) - exp(-excess / 0.09));
   float day = w;
   vec3 over = texture2D(uOverlay, geo).rgb;
   /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
