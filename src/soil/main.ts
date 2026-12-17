@@ -1,5 +1,6 @@
 import { mountNav } from '../nav';
 import { geocentricMoon } from '../ephemeris';
+import { createFavicon } from '../favicon';
 import { createGlobe } from './globe';
 import { LANDINGS, type LandingSite } from './landings';
 import { placeName, type GazetteerFeature } from './names';
@@ -19,6 +20,14 @@ import {
 import './style.css';
 
 mountNav({ page: 'soil', root: '../' });
+
+const favicon = createFavicon({
+  live: () => new URLSearchParams(location.search).get('t') == null,
+  phase: () => {
+    const geo = geocentricMoon(new Date());
+    return { phaseAngleDeg: geo.phaseAngleDeg, waxing: geo.waxing };
+  },
+});
 
 const root = document.baseURI;
 const canvas = document.querySelector('#globe') as HTMLCanvasElement;
@@ -426,6 +435,7 @@ function syncSun(date = new Date()): void {
   try {
     const geo = geocentricMoon(date);
     globe.setSun(geo.subsolar);
+    favicon.sync(geo.phaseAngleDeg, geo.waxing);
     termEl.textContent = `Sunlight for ${date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`;
   } catch (err) {
     console.error(err);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { latLonToVec, vecToLatLon, type Vec3 } from './terminator';
 import type { LonLat } from '../ephemeris';
 import { NIGHT_FILL_FAR, NIGHT_FILL_NEAR, nightZoom } from './night';
-import { tilesWithMargin, trekIndex, trekLevel, trekTileUrl } from './trek';
+import { trekTileUrl, trekTilesForView } from './trek';
 import { boostedAltitudeRatio, freshZoomStreak, nextZoomStreak, zoomBoost, type ZoomStreak } from './zoom';
 
 const DEG = Math.PI / 180;
@@ -10,6 +10,8 @@ const RADIUS_KM = 1737.4;
 const MAX_Z = 3;
 const MIN_ALT_KM = 35;
 const MAX_ALT_KM = 14000;
+/** Keeps a defined east vector at the pole without stopping short of Shackleton. */
+const LAT_LIMIT = 89.95;
 const VERT = `
 varying vec2 vUv;
 varying vec3 vPos;
@@ -116,11 +118,15 @@ function toThree(v: Vec3): THREE.Vector3 {
 function bounds(z: number, x: number, y: number): { west: number; east: number; north: number; south: number } {
   const nx = 2 << z;
   const ny = 1 << z;
+  // A fraction of a texel past each edge so neighboring tiles overlap instead of cracking.
+  const bleed = 0.85 / 256;
+  const lonBleed = (360 / nx) * bleed;
+  const latBleed = (180 / ny) * bleed;
   return {
-    west: -180 + (x / nx) * 360,
-    east: -180 + ((x + 1) / nx) * 360,
-    north: 90 - (y / ny) * 180,
-    south: 90 - ((y + 1) / ny) * 180,
+    west: -180 + (x / nx) * 360 - lonBleed,
+    east: -180 + ((x + 1) / nx) * 360 + lonBleed,
+    north: Math.min(90, 90 - (y / ny) * 180 + latBleed),
+    south: Math.max(-90, 90 - ((y + 1) / ny) * 180 - latBleed),
   };
 }
 
@@ -269,7 +275,7 @@ export function createGlobe(
     if (!fly) return;
     const t = Math.min(1, (performance.now() - fly.start) / fly.ms);
     const eased = t * t * (3 - 2 * t);
-    lat = Math.max(-85, Math.min(85, fly.fromLat + (fly.toLat - fly.fromLat) * eased));
+    lat = Math.max(-LAT_LIMIT, Math.min(LAT_LIMIT, fly.fromLat + (fly.toLat - fly.fromLat) * eased));
     lon = wrap180(fly.fromLon + fly.dLon * eased);
     altKm = fly.fromAlt + (fly.toAlt - fly.fromAlt) * eased;
     dirty = true;
@@ -301,7 +307,8 @@ export function createGlobe(
       }
       prepTexture(tex);
       const b = bounds(z, xx, y);
-      const seg = remote ? (z >= 7 ? 2 : 4) : z >= 2 ? 6 : 12;
+      const polar = b.north > 80 || b.south < -80;
+      const seg = polar ? 10 : remote ? (z >= 7 ? 2 : 4) : z >= 2 ? 6 : 12;
       const mesh = new THREE.Mesh(patchGeometry(b.west, b.east, b.south, b.north, seg, seg), material(tex));
       mesh.scale.setScalar(remote ? 1.004 : 1.0015);
       mesh.visible = false;
@@ -343,30 +350,38 @@ export function createGlobe(
     return rec;
   }
 
-  function tilesInView(z: number): { x: number; y: number }[] {
-    const core: { x: number; y: number; rank: number }[] = [];
-    const seen = new Set<string>();
-    for (let sy = -1; sy <= 1.001; sy += 0.1) {
-      for (let sx = -1; sx <= 1.001; sx += 0.1) {
+  function viewFootprint(): { south: number; north: number; lonSpan: number } | null {
+    let south = 90;
+    let north = -90;
+    let minD = 180;
+    let maxD = -180;
+    let hits = 0;
+    for (let sy = -1; sy <= 1.001; sy += 0.12) {
+      for (let sx = -1; sx <= 1.001; sx += 0.12) {
         pointer.set(sx, sy);
         raycaster.setFromCamera(pointer, camera);
         const hit = raycaster.ray.intersectSphere(ground, new THREE.Vector3());
         if (!hit || hit.dot(camera.position) <= 0) continue;
         const ll = vecToLatLon({ x: hit.x, y: hit.y, z: hit.z });
-        const tile = trekIndex(z, ll.lat, ll.lon);
-        if (!tile) continue;
-        const id = `${tile.x},${tile.y}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        core.push({ ...tile, rank: sx * sx + sy * sy });
+        hits += 1;
+        south = Math.min(south, ll.lat);
+        north = Math.max(north, ll.lat);
+        const d = wrap180(ll.lon - lon);
+        minD = Math.min(minD, d);
+        maxD = Math.max(maxD, d);
       }
     }
-    core.sort((a, b) => a.rank - b.rank);
-    return tilesWithMargin(
-      core.map(({ x, y }) => ({ x, y })),
-      z,
-      72,
-    );
+    if (!hits) return null;
+    const latSpan = Math.max(0.5, north - south);
+    const lonSpan = Math.max(0.5, maxD - minD);
+    const latPad = Math.max(0.6, latSpan * 0.12);
+    let lonPad = Math.max(0.6, lonSpan * 0.12);
+    if (north > 80 || south < -80) lonPad += 8;
+    return {
+      south: Math.max(-90, south - latPad),
+      north: Math.min(90, north + latPad),
+      lonSpan: Math.min(360, lonSpan + lonPad * 2),
+    };
   }
 
   function tileCenter(z: number, x: number, y: number): THREE.Vector3 {
@@ -426,13 +441,20 @@ export function createGlobe(
     const wanted = new Set<string>();
     choose(0, 0, 0, wanted);
     choose(0, 1, 0, wanted);
-    const level = trekLevel(
-      ((2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight)) * 1000,
-    );
+    const footprint = viewFootprint();
+    const cover = footprint
+      ? trekTilesForView(
+          ((2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight)) * 1000,
+          footprint.south,
+          footprint.north,
+          lon,
+          footprint.lonSpan,
+        )
+      : null;
     const needed = new Set<string>();
-    if (level !== null) {
-      for (const tile of tilesInView(level)) {
-        const rec = ensure(level, tile.x, tile.y, true);
+    if (cover) {
+      for (const tile of cover.tiles) {
+        const rec = ensure(cover.z, tile.x, tile.y, true);
         rec.lastUsed = frame;
         needed.add(rec.key);
         if (rec.ready) wanted.add(rec.key);
@@ -497,6 +519,7 @@ export function createGlobe(
     camera.up.copy(north);
     // Far away, look at the center so the whole disk sits in the frame.
     camera.lookAt(radial.clone().multiplyScalar(1 - far));
+    camera.updateMatrixWorld();
     shared.uZoom.value = nightZoom(altKm, MIN_ALT_KM);
     const clearance = camPos.length() - 1;
     camera.near = Math.max(0.00035, clearance * 0.06);
@@ -531,8 +554,15 @@ export function createGlobe(
     cancelFly();
     const kmPerPx = (2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight);
     const deg = Math.min(0.45, (kmPerPx / RADIUS_KM) * (180 / Math.PI));
-    lon = ((lon - dx * deg + 180) % 360 + 360) % 360 - 180;
-    lat = Math.max(-85, Math.min(85, lat + dy * deg));
+    const cosLat = Math.max(0.01, Math.abs(Math.cos(lat * DEG)));
+    lon = wrap180(lon - (dx * deg) / cosLat);
+    let nextLat = lat + dy * deg;
+    if (nextLat > 90 || nextLat < -90) {
+      const over = nextLat > 90 ? nextLat - 90 : -90 - nextLat;
+      nextLat = nextLat > 90 ? 90 - over : -90 + over;
+      lon = wrap180(lon + 180);
+    }
+    lat = Math.max(-LAT_LIMIT, Math.min(LAT_LIMIT, nextLat));
     dirty = true;
   }
 
@@ -613,7 +643,7 @@ export function createGlobe(
   const qLat = Number(query.get('lat'));
   const qLon = Number(query.get('lon'));
   const qAlt = Number(query.get('alt'));
-  if (Number.isFinite(qLat)) lat = Math.max(-85, Math.min(85, qLat));
+  if (Number.isFinite(qLat)) lat = Math.max(-LAT_LIMIT, Math.min(LAT_LIMIT, qLat));
   if (Number.isFinite(qLon)) lon = ((qLon + 180) % 360 + 360) % 360 - 180;
   if (Number.isFinite(qAlt) && qAlt > 0) altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, qAlt));
 
@@ -716,7 +746,7 @@ export function createGlobe(
     mode: () => (altKm < 450 ? 'Map' : 'Globe'),
     altitudeKm: () => altKm,
     flyTo(nextLat, nextLon, nextAltKm) {
-      const toLat = Math.max(-85, Math.min(85, nextLat));
+      const toLat = Math.max(-LAT_LIMIT, Math.min(LAT_LIMIT, nextLat));
       const toLon = wrap180(nextLon);
       const toAlt = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, nextAltKm));
       let dLon = toLon - lon;
