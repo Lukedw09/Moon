@@ -7,6 +7,13 @@ const RADIUS_KM = 1737.4;
 const MAX_Z = 3;
 const MIN_ALT_KM = 35;
 const MAX_ALT_KM = 14000;
+/** Night fill as a fraction of the gray photo. 0.045 is the full-globe darkness. */
+const NIGHT_FILL_FAR = 0.045;
+/**
+ * At closest zoom. A fully lit pixel is about 1.39× the gray photo, so 0.25
+ * is about 18% of that daylight. Relief swings this a little darker and lighter.
+ */
+const NIGHT_FILL_NEAR = 0.25;
 
 const VERT = `
 varying vec2 vUv;
@@ -25,6 +32,7 @@ uniform sampler2D uOverlay;
 uniform sampler2D uHeight;
 uniform float uMix;
 uniform float uBump;
+uniform float uZoom;
 uniform vec2 uTexel;
 uniform vec3 uSun;
 varying vec2 vUv;
@@ -51,7 +59,13 @@ void main() {
   float gray = dot(raw, vec3(0.299, 0.587, 0.114));
   vec3 albedo = vec3(gray);
   vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * vec3(1.08, 1.02, 0.94) * 1.35;
-  vec3 photo = mix(albedo * 0.045, lit, day);
+  float zoom = clamp(uZoom, 0.0, 1.0);
+  float fill = mix(${NIGHT_FILL_FAR.toFixed(3)}, ${NIGHT_FILL_NEAR.toFixed(3)}, zoom);
+  float facing = clamp(mu * 0.5 + 0.5, 0.0, 1.0);
+  float relief = mix(1.0, mix(0.82, 1.22, facing), zoom);
+  float stretched = clamp((gray - 0.40) * 1.7 + 0.40, 0.04, 0.96);
+  vec3 nightAlbedo = mix(albedo, vec3(stretched), zoom);
+  vec3 photo = mix(nightAlbedo * fill * relief, lit, day);
   vec3 over = texture2D(uOverlay, geo).rgb;
   /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
   float lift = mix(0.8, 1.0, day);
@@ -183,6 +197,7 @@ export function createGlobe(
     uHeight: { value: flatHeight as THREE.Texture },
     uMix: { value: 0 },
     uBump: { value: 0 },
+    uZoom: { value: 0 },
     uTexel: { value: new THREE.Vector2(1, 1) },
     uSun: { value: new THREE.Vector3(1, 0, 0) },
   };
@@ -195,6 +210,7 @@ export function createGlobe(
         uHeight: { value: shared.uHeight.value },
         uMix: { value: shared.uMix.value },
         uBump: { value: shared.uBump.value },
+        uZoom: { value: shared.uZoom.value },
         uTexel: { value: shared.uTexel.value },
         uSun: { value: shared.uSun.value },
       },
@@ -206,6 +222,7 @@ export function createGlobe(
     mat.uniforms.uHeight = shared.uHeight;
     mat.uniforms.uMix = shared.uMix;
     mat.uniforms.uBump = shared.uBump;
+    mat.uniforms.uZoom = shared.uZoom;
     mat.uniforms.uTexel = shared.uTexel;
     mat.uniforms.uSun = shared.uSun;
     mat.polygonOffset = true;
@@ -368,6 +385,8 @@ export function createGlobe(
     camera.up.copy(north);
     // Far away, look at the center so the whole disk sits in the frame.
     camera.lookAt(radial.clone().multiplyScalar(1 - far));
+    const near = 1 - smoothstep(MIN_ALT_KM, 2400, altKm);
+    shared.uZoom.value = near * near * (3 - 2 * near);
     const clearance = camPos.length() - 1;
     camera.near = Math.max(0.00035, clearance * 0.06);
     camera.far = camPos.length() + 4;
