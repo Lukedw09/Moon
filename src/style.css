@@ -223,8 +223,9 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 
 #orbit {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  /* Sit under the MENU button, which uses this same top-left corner. */
+  top: calc(max(10px, env(safe-area-inset-top)) + 44px);
+  left: max(12px, env(safe-area-inset-left));
   width: 340px;
   height: 300px;
   z-index: 4;
@@ -538,7 +539,11 @@ dialog button {
     min-width: 0;
   }
   #title { text-align: left; padding: 14px 16px 0; max-width: none; }
-  #title h1 { font-size: 34px; }
+  #title h1 {
+    font-size: 34px;
+    /* Clear the MENU button in the top-left corner. */
+    padding-left: 84px;
+  }
   .author {
     position: static;
     margin: 8px 0 0;
