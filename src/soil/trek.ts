@@ -115,18 +115,23 @@ export function trekTilesForSpan(
 }
 
 /**
- * Finest Trek level that covers the whole view with one solid block of tiles.
- * A partial block becomes a triangle or a fan of wedges, so this returns null
- * instead of clipping. The limit is high enough for one full ring of level-5
- * tiles around a pole (the coarser mosaic stays continuous there).
+ * Equirectangular rows entirely poleward of this are omitted. The polar
+ * stereographic cap covers them and fades in over the rows just outside.
  */
-function polarRow(z: number, y: number): boolean {
+export const EQ_CAP_LAT = 83;
+
+function rowOverlapsFlat(z: number, y: number): boolean {
   const tile = trekTileDegrees(z);
   const north = 90 - y * tile;
   const south = north - tile;
-  return north > 88.5 || south < -88.5;
+  return south < EQ_CAP_LAT && north > -EQ_CAP_LAT;
 }
 
+/**
+ * Finest Trek level that covers the view with one solid block.
+ * Rows inside the polar cap are left out so they are not drawn as gores.
+ * Returns null rather than a clipped block, which would leave a hard edge.
+ */
 export function trekTilesForView(
   metersPerPixel: number,
   south: number,
@@ -137,29 +142,30 @@ export function trekTilesForView(
 ): { z: number; tiles: { x: number; y: number }[] } | null {
   const ideal = trekLevel(metersPerPixel);
   if (ideal === null || !(limit > 0)) return null;
-  const pole = north > 88.5 || south < -88.5;
-  let withoutPole: { z: number; tiles: { x: number; y: number }[] } | null = null;
   for (let z = ideal; z >= TREK_MIN_Z; z -= 1) {
-    const tiles = trekTilesForSpan(z, south, north, centerLon, lonSpanDeg);
-    if (!pole) {
-      if (tiles.length > 0 && tiles.length <= limit) return { z, tiles };
-      continue;
-    }
-    // A partial ring of tiles around the pole is a fan of wedges. Use the whole
-    // ring, or leave that row to the continuous local mosaic.
-    const nx = 2 << z;
-    const rows = new Set(tiles.map((tile) => tile.y));
-    const polar = [...rows].filter((y) => polarRow(z, y));
-    const rest = tiles.filter((tile) => !polar.includes(tile.y));
-    const ring = polar.length * nx;
-    if (ring > 0 && rest.length + ring <= limit) {
-      const all = rest.slice();
-      for (const y of polar) {
-        for (let x = 0; x < nx; x += 1) all.push({ x, y });
-      }
-      return { z, tiles: all };
-    }
-    if (!withoutPole && rest.length > 0 && rest.length <= limit) withoutPole = { z, tiles: rest };
+    const tiles = trekTilesForSpan(z, south, north, centerLon, lonSpanDeg).filter((tile) =>
+      rowOverlapsFlat(z, tile.y),
+    );
+    if (tiles.length > 0 && tiles.length <= limit) return { z, tiles };
   }
-  return withoutPole;
+  return null;
+}
+
+/** How far a date-line pixel is blended, in pixels from the shared meridian. */
+export const DATELINE_FADE_PX = 16;
+
+/** 1 on the shared meridian, 0 once `indexFromEdge` reaches the fade width. */
+export function datelineFade(indexFromEdge: number, width = DATELINE_FADE_PX): number {
+  if (width <= 0 || indexFromEdge >= width) return 0;
+  if (indexFromEdge <= 0) return 1;
+  return 1 - indexFromEdge / width;
+}
+
+/**
+ * Both sides of the antimeridian use this, so the two seam pixels meet at
+ * their average and the step becomes a short ramp.
+ */
+export function datelineBlend(own: number, other: number, fade: number): number {
+  const toward = Math.max(0, Math.min(1, fade)) / 2;
+  return own * (1 - toward) + other * toward;
 }

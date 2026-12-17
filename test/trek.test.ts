@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DATELINE_FADE_PX,
+  EQ_CAP_LAT,
   TREK_LEVEL8_M_PER_PX,
+  datelineBlend,
+  datelineFade,
   tilesWithMargin,
   trekIndex,
   trekLevel,
@@ -63,11 +67,25 @@ describe('Moon Trek WAC tiles', () => {
     expect(trekTilesForView(400, 80, 89.9, 0, 220, 8)).toBeNull();
   });
 
-  it('draws a whole ring around a pole instead of a wedge', () => {
-    const cover = trekTilesForView(80, 86, 89.9, 0, 20);
+  it('leaves the polar cap to the stereographic mosaic instead of drawing gores', () => {
+    expect(trekTilesForView(80, 86, 89.9, 0, 20)).toBeNull();
+    const cover = trekTilesForView(80, 70, 89, 0, 12);
     expect(cover).not.toBeNull();
-    const ring = cover!.tiles.filter((tile) => tile.y === 0);
-    expect(ring).toHaveLength(2 << cover!.z);
+    for (const tile of cover!.tiles) {
+      const span = 180 / (1 << cover!.z);
+      const south = 90 - (tile.y + 1) * span;
+      expect(south).toBeLessThan(EQ_CAP_LAT);
+    }
+  });
+
+  it('ramps the antimeridian so both edges meet in the middle', () => {
+    expect(datelineFade(0, DATELINE_FADE_PX)).toBe(1);
+    expect(datelineFade(DATELINE_FADE_PX, DATELINE_FADE_PX)).toBe(0);
+    const own = 40;
+    const other = 120;
+    expect(datelineBlend(own, other, 1)).toBeCloseTo((own + other) / 2);
+    expect(datelineBlend(other, own, 1)).toBeCloseTo((own + other) / 2);
+    expect(datelineBlend(own, other, 0)).toBe(own);
   });
 
   it('still covers a high-latitude view that fits in one block', () => {
