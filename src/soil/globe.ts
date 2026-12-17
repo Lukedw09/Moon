@@ -1,22 +1,15 @@
 import * as THREE from 'three';
-import { distanceKm } from './names';
 import { latLonToVec, vecToLatLon, type Vec3 } from './terminator';
 import type { LonLat } from '../ephemeris';
-import { trekIndex, trekLevel, trekTileUrl } from './trek';
+import { NIGHT_FILL_FAR, nightZoom } from './night';
+import { tilesWithMargin, trekIndex, trekLevel, trekTileUrl } from './trek';
+import { boostedAltitudeRatio, freshZoomStreak, nextZoomStreak, zoomBoost, type ZoomStreak } from './zoom';
 
 const DEG = Math.PI / 180;
 const RADIUS_KM = 1737.4;
 const MAX_Z = 3;
 const MIN_ALT_KM = 35;
 const MAX_ALT_KM = 14000;
-/** Night fill as a fraction of the gray photo. 0.045 is the full-globe darkness. */
-const NIGHT_FILL_FAR = 0.045;
-/**
- * At closest zoom. A fully lit pixel is about 1.39× the gray photo, so 0.25
- * is about 18% of that daylight. Relief swings this a little darker and lighter.
- */
-const NIGHT_FILL_NEAR = 0.25;
-
 const VERT = `
 varying vec2 vUv;
 varying vec3 vPos;
@@ -62,12 +55,14 @@ void main() {
   vec3 albedo = vec3(gray);
   vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * vec3(1.08, 1.02, 0.94) * 1.35;
   float zoom = clamp(uZoom, 0.0, 1.0);
-  float fill = mix(${NIGHT_FILL_FAR.toFixed(3)}, ${NIGHT_FILL_NEAR.toFixed(3)}, zoom);
+  /* Globe view stays a dim fraction of the photo. Up close, lift the photo
+     into a night range about a third as bright as sunlit ground, so a dark
+     mare is readable. The same uniforms cover the base mosaic and streamed tiles. */
+  float closeNight = clamp(0.36 + (gray - 0.16) * 3.2, 0.20, 0.52);
   float facing = clamp(mu * 0.5 + 0.5, 0.0, 1.0);
-  float relief = mix(1.0, mix(0.82, 1.22, facing), zoom);
-  float stretched = clamp((gray - 0.40) * 1.7 + 0.40, 0.04, 0.96);
-  vec3 nightAlbedo = mix(albedo, vec3(stretched), zoom);
-  vec3 photo = mix(nightAlbedo * fill * relief, lit, day);
+  float relief = mix(1.0, mix(0.86, 1.14, facing), zoom);
+  vec3 night = vec3(mix(gray * ${NIGHT_FILL_FAR.toFixed(3)}, closeNight, zoom)) * relief;
+  vec3 photo = mix(night, lit, day);
   vec3 over = texture2D(uOverlay, geo).rgb;
   /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
   float lift = mix(0.8, 1.0, day);
@@ -85,6 +80,7 @@ interface TileRec {
   ready: boolean;
   failed: boolean;
   lastUsed: number;
+  abort?: () => void;
 }
 
 export interface Projected {
@@ -175,6 +171,7 @@ export function createGlobe(
   opts: {
     root: string;
     onPick: (lat: number, lon: number, x: number, y: number) => void;
+    onMiss: () => void;
     onMode: (mode: 'Globe' | 'Map') => void;
   },
 ): MoonGlobe {
@@ -188,8 +185,6 @@ export function createGlobe(
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const loader = new THREE.TextureLoader();
-  const remoteLoader = new THREE.TextureLoader();
-  remoteLoader.setCrossOrigin('anonymous');
   const ground = new THREE.Sphere(new THREE.Vector3(), 1);
 
   const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -292,53 +287,79 @@ export function createGlobe(
     const rec: TileRec = { key, z, x: xx, y, mesh: null, ready: false, failed: false, lastUsed: frame };
     tiles.set(key, rec);
     const href = remote ? trekTileUrl(z, xx, y) : url(`tiles/wac/${z}/${xx}/${y}.jpg`);
-    const load = remote ? remoteLoader.load.bind(remoteLoader) : loader.load.bind(loader);
-    load(
-      href,
-      (tex) => {
-        prepTexture(tex);
-        const b = bounds(z, xx, y);
-        const seg = remote ? (z >= 7 ? 2 : 4) : z >= 2 ? 6 : 12;
-        const mesh = new THREE.Mesh(patchGeometry(b.west, b.east, b.south, b.north, seg, seg), material(tex));
-        mesh.scale.setScalar(remote ? 1.004 : 1.0015);
-        mesh.visible = false;
-        scene.add(mesh);
-        rec.mesh = mesh;
-        rec.ready = true;
-        dirty = true;
-      },
-      undefined,
-      () => {
+    const adopt = (tex: THREE.Texture) => {
+      if (tiles.get(key) !== rec) {
+        tex.dispose();
+        return;
+      }
+      prepTexture(tex);
+      const b = bounds(z, xx, y);
+      const seg = remote ? (z >= 7 ? 2 : 4) : z >= 2 ? 6 : 12;
+      const mesh = new THREE.Mesh(patchGeometry(b.west, b.east, b.south, b.north, seg, seg), material(tex));
+      mesh.scale.setScalar(remote ? 1.004 : 1.0015);
+      mesh.visible = false;
+      scene.add(mesh);
+      rec.mesh = mesh;
+      rec.ready = true;
+      rec.abort = undefined;
+      dirty = true;
+    };
+    if (!remote) {
+      loader.load(href, adopt, undefined, () => {
         rec.failed = true;
-      },
-    );
+      });
+      return rec;
+    }
+    const ctrl = new AbortController();
+    rec.abort = () => ctrl.abort();
+    fetch(href, { signal: ctrl.signal, mode: 'cors' })
+      .then((res) => {
+        if (!res.ok) throw new Error('tile');
+        return res.blob();
+      })
+      .then((blob) => {
+        const objectUrl = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          adopt(new THREE.Texture(img));
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          rec.failed = true;
+        };
+        img.src = objectUrl;
+      })
+      .catch(() => {
+        rec.failed = true;
+      });
     return rec;
   }
 
   function tilesInView(z: number): { x: number; y: number }[] {
-    const found = new Map<string, { x: number; y: number; km: number }>();
-    const halfHeight = altKm * Math.tan((camera.fov * DEG) / 2);
-    const reach = Math.hypot(halfHeight * Math.max(camera.aspect, 1), halfHeight) * 1.08;
-    for (let sy = -0.92; sy <= 0.92; sy += 0.16) {
-      for (let sx = -0.92; sx <= 0.92; sx += 0.16) {
+    const core: { x: number; y: number; rank: number }[] = [];
+    const seen = new Set<string>();
+    for (let sy = -1; sy <= 1.001; sy += 0.1) {
+      for (let sx = -1; sx <= 1.001; sx += 0.1) {
         pointer.set(sx, sy);
         raycaster.setFromCamera(pointer, camera);
         const hit = raycaster.ray.intersectSphere(ground, new THREE.Vector3());
-        if (!hit) continue;
+        if (!hit || hit.dot(camera.position) <= 0) continue;
         const ll = vecToLatLon({ x: hit.x, y: hit.y, z: hit.z });
-        const km = distanceKm(lat, lon, ll.lat, ll.lon);
-        if (km > reach) continue;
         const tile = trekIndex(z, ll.lat, ll.lon);
         if (!tile) continue;
-        const key = `${tile.x},${tile.y}`;
-        const prev = found.get(key);
-        if (!prev || km < prev.km) found.set(key, { x: tile.x, y: tile.y, km });
+        const id = `${tile.x},${tile.y}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        core.push({ ...tile, rank: sx * sx + sy * sy });
       }
     }
-    return [...found.values()]
-      .sort((a, b) => a.km - b.km)
-      .slice(0, 20)
-      .map(({ x, y }) => ({ x, y }));
+    core.sort((a, b) => a.rank - b.rank);
+    return tilesWithMargin(
+      core.map(({ x, y }) => ({ x, y })),
+      z,
+      72,
+    );
   }
 
   function tileCenter(z: number, x: number, y: number): THREE.Vector3 {
@@ -401,12 +422,20 @@ export function createGlobe(
     const level = trekLevel(
       ((2 * altKm * Math.tan((camera.fov * DEG) / 2)) / Math.max(1, canvas.clientHeight)) * 1000,
     );
+    const needed = new Set<string>();
     if (level !== null) {
       for (const tile of tilesInView(level)) {
         const rec = ensure(level, tile.x, tile.y, true);
         rec.lastUsed = frame;
+        needed.add(rec.key);
         if (rec.ready) wanted.add(rec.key);
       }
+    }
+    for (const [key, rec] of [...tiles]) {
+      if (rec.z <= MAX_Z || needed.has(key) || rec.ready || !rec.abort) continue;
+      rec.abort();
+      rec.abort = undefined;
+      tiles.delete(key);
     }
     for (const rec of tiles.values()) {
       if (!rec.mesh) continue;
@@ -461,8 +490,7 @@ export function createGlobe(
     camera.up.copy(north);
     // Far away, look at the center so the whole disk sits in the frame.
     camera.lookAt(radial.clone().multiplyScalar(1 - far));
-    const near = 1 - smoothstep(MIN_ALT_KM, 2400, altKm);
-    shared.uZoom.value = near * near * (3 - 2 * near);
+    shared.uZoom.value = nightZoom(altKm, MIN_ALT_KM);
     const clearance = camPos.length() - 1;
     camera.near = Math.max(0.00035, clearance * 0.06);
     camera.far = camPos.length() + 4;
@@ -474,6 +502,17 @@ export function createGlobe(
   let dragY = 0;
   let moved = 0;
   let pinchDist = 0;
+  let zoomStreak: ZoomStreak = freshZoomStreak();
+
+  function applyZoomRatio(ratio: number, now: number): void {
+    if (!(ratio > 0) || ratio === 1) return;
+    const direction = ratio < 1 ? -1 : 1;
+    zoomStreak = nextZoomStreak(zoomStreak, direction, now);
+    const next = boostedAltitudeRatio(ratio, zoomBoost(zoomStreak, now));
+    cancelFly();
+    altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * next));
+    dirty = true;
+  }
 
   function pointerSpan(): number {
     const pts = [...pointers.values()];
@@ -504,9 +543,7 @@ export function createGlobe(
     if (pointers.size >= 2) {
       cancelFly();
       const dist = pointerSpan();
-      if (pinchDist > 0 && dist > 0) {
-        altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * (pinchDist / dist)));
-      }
+      if (pinchDist > 0 && dist > 0) applyZoomRatio(pinchDist / dist, performance.now());
       pinchDist = dist;
       moved = 20;
       dirty = true;
@@ -533,6 +570,8 @@ export function createGlobe(
       if (hit) {
         const ll = vecToLatLon({ x: hit.x, y: hit.y, z: hit.z });
         opts.onPick(ll.lat, ll.lon, x, y);
+      } else {
+        opts.onMiss();
       }
     }
   }
@@ -545,10 +584,7 @@ export function createGlobe(
     'wheel',
     (event) => {
       event.preventDefault();
-      cancelFly();
-      const factor = Math.exp(event.deltaY * 0.00115);
-      altKm = Math.min(MAX_ALT_KM, Math.max(MIN_ALT_KM, altKm * factor));
-      dirty = true;
+      applyZoomRatio(Math.exp(event.deltaY * 0.00115), performance.now());
     },
     { passive: false },
   );
@@ -560,13 +596,9 @@ export function createGlobe(
     else if (event.key === 'ArrowRight') pan(step, 0);
     else if (event.key === 'ArrowUp') pan(0, -step);
     else if (event.key === 'ArrowDown') pan(0, step);
-    else if (event.key === '+' || event.key === '=') {
-      altKm = Math.max(MIN_ALT_KM, altKm / 1.25);
-      dirty = true;
-    } else if (event.key === '-' || event.key === '_') {
-      altKm = Math.min(MAX_ALT_KM, altKm * 1.25);
-      dirty = true;
-    } else return;
+    else if (event.key === '+' || event.key === '=') applyZoomRatio(1 / 1.25, performance.now());
+    else if (event.key === '-' || event.key === '_') applyZoomRatio(1.25, performance.now());
+    else return;
     event.preventDefault();
   });
 
@@ -656,13 +688,20 @@ export function createGlobe(
       dirty = true;
     },
     project(atLat, atLon) {
+      camera.updateMatrixWorld();
       const v = toThree(latLonToVec(atLat, atLon));
-      const facing = v.x * camera.position.x + v.y * camera.position.y + v.z * camera.position.z;
       const projected = v.clone().project(camera);
+      const onScreen =
+        projected.z < 1 && projected.z > -1 && Math.abs(projected.x) < 1.2 && Math.abs(projected.y) < 1.2;
+      const dir = v.clone().sub(camera.position);
+      const dist = dir.length() || 1;
+      dir.multiplyScalar(1 / dist);
+      const hit = new THREE.Ray(camera.position, dir).intersectSphere(ground, new THREE.Vector3());
+      const onNearFace = !!hit && hit.distanceTo(v) < 0.02;
       return {
         x: (projected.x * 0.5 + 0.5) * canvas.clientWidth,
         y: (-projected.y * 0.5 + 0.5) * canvas.clientHeight,
-        visible: facing > 0.08 && projected.z < 1,
+        visible: onScreen && onNearFace,
       };
     },
     resize,
