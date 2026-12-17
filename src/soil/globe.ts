@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { latLonToVec, vecToLatLon, type Vec3 } from './terminator';
 import type { LonLat } from '../ephemeris';
-import { NIGHT_FILL_FAR, nightZoom } from './night';
+import { NIGHT_FILL_FAR, NIGHT_FILL_NEAR, nightZoom } from './night';
 import { tilesWithMargin, trekIndex, trekLevel, trekTileUrl } from './trek';
 import { boostedAltitudeRatio, freshZoomStreak, nextZoomStreak, zoomBoost, type ZoomStreak } from './zoom';
 
@@ -48,21 +48,23 @@ void main() {
   vec3 N = normalize(p - east * (hE - hW) * uBump - north * (hN - hS) * uBump);
   vec3 sun = normalize(uSun);
   float mu = dot(N, sun);
-  /* Soft sunlight falloff. The night side stays dark, the way the phase page does. */
-  float day = smoothstep(-0.02, 0.07, mu);
   vec3 raw = texture2D(uMap, vUv).rgb;
   float gray = dot(raw, vec3(0.299, 0.587, 0.114));
   vec3 albedo = vec3(gray);
-  vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * vec3(1.08, 1.02, 0.94) * 1.35;
   float zoom = clamp(uZoom, 0.0, 1.0);
-  /* Globe view stays a dim fraction of the photo. Up close, lift the photo
-     into a night range about a third as bright as sunlit ground, so a dark
-     mare is readable. The same uniforms cover the base mosaic and streamed tiles. */
-  float closeNight = clamp(0.36 + (gray - 0.16) * 3.2, 0.20, 0.52);
-  float facing = clamp(mu * 0.5 + 0.5, 0.0, 1.0);
-  float relief = mix(1.0, mix(0.86, 1.14, facing), zoom);
-  vec3 night = vec3(mix(gray * ${NIGHT_FILL_FAR.toFixed(3)}, closeNight, zoom)) * relief;
-  vec3 photo = mix(night, lit, day);
+  /* Night is the photo times a fill, so craters stay in the picture.
+     One shader covers the 8k mosaic and the streamed tiles. */
+  float fill = mix(${NIGHT_FILL_FAR.toFixed(3)}, ${NIGHT_FILL_NEAR.toFixed(2)}, zoom);
+  float relief = mix(1.0, clamp(1.0 + mu * 0.35, 0.72, 1.22), zoom);
+  float nightScale = fill * relief;
+  float sunScale = pow(max(mu, 0.0), 0.72) * 1.35;
+  /* Smooth maximum. A sunlit slope replaces the fill only once it is brighter,
+     so a shadowed day slope is never darker than the night side. */
+  float w = smoothstep(nightScale - 0.05, nightScale + 0.05, sunScale);
+  float scale = mix(nightScale, max(sunScale, nightScale), w);
+  vec3 tint = mix(vec3(1.0), vec3(1.08, 1.02, 0.94), w);
+  vec3 photo = albedo * scale * tint;
+  float day = w;
   vec3 over = texture2D(uOverlay, geo).rgb;
   /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
   float lift = mix(0.8, 1.0, day);

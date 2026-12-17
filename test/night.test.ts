@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { NIGHT_FILL_FAR, nightZoom } from '../src/soil/night';
+import { NIGHT_FILL_FAR, NIGHT_FILL_NEAR, nightZoom } from '../src/soil/night';
 
 describe('night fill zoom', () => {
   it('is fully brightened at the deepest zoom and still dark on the whole globe', () => {
     expect(NIGHT_FILL_FAR).toBe(0.045);
+    expect(NIGHT_FILL_NEAR).toBeGreaterThan(NIGHT_FILL_FAR);
+    expect(NIGHT_FILL_NEAR).toBeLessThan(0.5);
     expect(nightZoom(35, 35)).toBe(1);
     expect(nightZoom(10, 35)).toBe(1);
     expect(nightZoom(7800, 35)).toBe(0);

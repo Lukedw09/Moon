@@ -1,5 +1,10 @@
 /** Night fill at full-globe distance, as a fraction of the gray photo. */
 export const NIGHT_FILL_FAR = 0.045;
+/**
+ * Night fill at the deepest zoom, still a fraction of the photo.
+ * Sunlight at full noon is about 1.35 times the photo, so this stays well below day.
+ */
+export const NIGHT_FILL_NEAR = 0.3;
 
 /**
  * How far the close-up night lighting has come in.
