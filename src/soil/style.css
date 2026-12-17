@@ -12,8 +12,7 @@
 html, body {
   margin: 0;
   height: 100%;
-  background:
-    radial-gradient(ellipse 48% 42% at 50% 46%, rgba(48, 40, 136, 0.72), rgba(12, 24, 48, 0.35) 46%, #000 72%);
+  background: #000;
   color: var(--ink);
   font-family: "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
 }

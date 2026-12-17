@@ -240,7 +240,7 @@ function showSources(): void {
   const blocks: { h: string; p: string }[] = [
     {
       h: 'Pictures',
-      p: 'NASA Scientific Visualization Studio CGI Moon Kit, the 2019 LROC WAC color mosaic with the poles filled from LOLA albedo (lroc_color_poles_8k). Public domain. Closest tiles are about 1.3 km per pixel. https://svs.gsfc.nasa.gov/4720/',
+      p: 'NASA Scientific Visualization Studio CGI Moon Kit, the 2019 LROC WAC mosaic with the poles filled from LOLA albedo (lroc_color_poles_8k). Public domain. Shown in neutral gray, with crater relief from the LOLA elevation grid. Closest tiles are about 1.3 km per pixel. https://svs.gsfc.nasa.gov/4720/',
     },
     {
       h: 'Elevation and slope',
@@ -264,7 +264,7 @@ function showSources(): void {
     },
     {
       h: 'Day–night line',
-      p: 'The terminator is the great circle 90° from the sub-solar point, from the same astronomy-engine ephemeris as the phase page. It uses the clock in this device.',
+      p: 'Sunlight comes from the sub-solar point, from the same astronomy-engine ephemeris as the phase page, using the clock in this device. The night side is that lighting. A thin line marks the day–night edge and stays about one pixel wide at any zoom.',
     },
     {
       h: 'Landing sites',
@@ -455,6 +455,7 @@ async function boot(): Promise<void> {
     hydrogen: hydrogen as Uint16Array,
   };
   names = nameFile;
+  globe.setRelief(grids.elevation, meta.elevation.width, meta.elevation.height, meta.elevation.scale ?? 1);
   const wanted = query.get('overlay');
   if (wanted && OVERLAYS.some((item) => item.id === wanted)) selectOverlay(wanted);
   if (query.get('pick') === '1') {

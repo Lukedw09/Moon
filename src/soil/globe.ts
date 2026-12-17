@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { latLonToVec, terminatorPoints, vecToLatLon, type Vec3 } from './terminator';
+import { latLonToVec, vecToLatLon, type Vec3 } from './terminator';
 import type { LonLat } from '../ephemeris';
 
 const DEG = Math.PI / 180;
@@ -22,25 +22,47 @@ void main() {
 const FRAG = `
 uniform sampler2D uMap;
 uniform sampler2D uOverlay;
+uniform sampler2D uHeight;
 uniform float uMix;
+uniform float uBump;
+uniform vec2 uTexel;
 uniform vec3 uSun;
 varying vec2 vUv;
 varying vec3 vPos;
 void main() {
-  vec3 albedo = texture2D(uMap, vUv).rgb;
-  vec3 n = normalize(vPos);
-  float mu = dot(n, normalize(uSun));
-  float day = smoothstep(-0.035, 0.06, mu);
-  vec3 night = vec3(0.55, 0.60, 0.70);
-  vec3 photo = mix(albedo * night, albedo, day);
-  float lat = asin(clamp(n.z, -1.0, 1.0));
-  float lon = atan(n.y, n.x);
-  vec2 ouv = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
-  vec3 over = texture2D(uOverlay, ouv).rgb;
-  vec3 overLit = mix(over * night, over, max(day, 0.55));
-  float luma = dot(photo, vec3(0.299, 0.587, 0.114));
-  vec3 tinted = overLit * (0.55 + luma * 1.35);
-  gl_FragColor = vec4(mix(photo, tinted, uMix), 1.0);
+  vec3 p = normalize(vPos);
+  vec3 east = vec3(-p.y, p.x, 0.0);
+  float el = length(east);
+  east = el < 1e-4 ? vec3(1.0, 0.0, 0.0) : east / el;
+  vec3 north = normalize(cross(p, east));
+  float lat = asin(clamp(p.z, -1.0, 1.0));
+  float lon = atan(p.y, p.x);
+  vec2 geo = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
+  float hE = texture2D(uHeight, geo + vec2(uTexel.x, 0.0)).r;
+  float hW = texture2D(uHeight, geo - vec2(uTexel.x, 0.0)).r;
+  float hN = texture2D(uHeight, geo + vec2(0.0, uTexel.y)).r;
+  float hS = texture2D(uHeight, geo - vec2(0.0, uTexel.y)).r;
+  vec3 N = normalize(p - east * (hE - hW) * uBump - north * (hN - hS) * uBump);
+  vec3 sun = normalize(uSun);
+  float mu = dot(N, sun);
+  float muEdge = dot(p, sun);
+  /* Soft sunlight falloff. The night side stays dark, the way the phase page does. */
+  float day = smoothstep(-0.02, 0.07, mu);
+  vec3 raw = texture2D(uMap, vUv).rgb;
+  float gray = dot(raw, vec3(0.299, 0.587, 0.114));
+  vec3 albedo = vec3(gray);
+  vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * vec3(1.08, 1.02, 0.94) * 1.35;
+  vec3 photo = mix(albedo * 0.045, lit, day);
+  vec3 over = texture2D(uOverlay, geo).rgb;
+  /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
+  float lift = mix(0.8, 1.0, day);
+  vec3 tinted = over * (0.48 + gray * 1.15) * lift;
+  vec3 color = mix(photo, tinted, uMix);
+  /* About one screen pixel wide at every zoom. fwidth is the change in mu across one pixel. */
+  float edge = max(fwidth(muEdge), 1e-5);
+  float line = 1.0 - smoothstep(edge * 0.15, edge * 1.05, abs(muEdge));
+  color = mix(color, vec3(0.96, 0.91, 0.72), line * 0.7);
+  gl_FragColor = vec4(color, 1.0);
 }
 `;
 
@@ -64,6 +86,7 @@ export interface Projected {
 export interface MoonGlobe {
   setOverlay(url: string | null): void;
   setSun(subsolar: LonLat): void;
+  setRelief(elev: Int16Array, width: number, height: number, scale: number): void;
   project(lat: number, lon: number): Projected;
   resize(): void;
   render(): void;
@@ -158,9 +181,15 @@ export function createGlobe(
   const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
   blank.colorSpace = THREE.NoColorSpace;
   blank.needsUpdate = true;
+  const flatHeight = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+  flatHeight.colorSpace = THREE.NoColorSpace;
+  flatHeight.needsUpdate = true;
   const shared = {
     uOverlay: { value: blank as THREE.Texture },
+    uHeight: { value: flatHeight as THREE.Texture },
     uMix: { value: 0 },
+    uBump: { value: 0 },
+    uTexel: { value: new THREE.Vector2(1, 1) },
     uSun: { value: new THREE.Vector3(1, 0, 0) },
   };
 
@@ -169,7 +198,10 @@ export function createGlobe(
       uniforms: {
         uMap: { value: map },
         uOverlay: { value: shared.uOverlay.value },
+        uHeight: { value: shared.uHeight.value },
         uMix: { value: shared.uMix.value },
+        uBump: { value: shared.uBump.value },
+        uTexel: { value: shared.uTexel.value },
         uSun: { value: shared.uSun.value },
       },
       vertexShader: VERT,
@@ -177,7 +209,10 @@ export function createGlobe(
       depthWrite: true,
     });
     mat.uniforms.uOverlay = shared.uOverlay;
+    mat.uniforms.uHeight = shared.uHeight;
     mat.uniforms.uMix = shared.uMix;
+    mat.uniforms.uBump = shared.uBump;
+    mat.uniforms.uTexel = shared.uTexel;
     mat.uniforms.uSun = shared.uSun;
     mat.polygonOffset = true;
     mat.polygonOffsetFactor = -1;
@@ -192,14 +227,6 @@ export function createGlobe(
   let altKm = 7800;
   let tilt = 8;
   let dirty = true;
-  let subsolar: LonLat = { lat: 0, lon: 0 };
-  let sunDirty = true;
-  let ribbonWidth = 0;
-  const terminator = new THREE.Mesh(
-    new THREE.BufferGeometry(),
-    new THREE.MeshBasicMaterial({ color: 0xf6e7a2, depthTest: true, side: THREE.DoubleSide }),
-  );
-  scene.add(terminator);
 
   const url = (path: string) => new URL(path, opts.root).href;
 
@@ -353,39 +380,6 @@ export function createGlobe(
     camera.updateProjectionMatrix();
   }
 
-  function rebuildTerminator(width: number): void {
-    const pts = terminatorPoints(subsolar, 240).map((p) => toThree(latLonToVec(p.lat, p.lon)));
-    const positions: number[] = [];
-    const indices: number[] = [];
-    const count = pts.length;
-    for (let i = 0; i <= count; i++) {
-      const p = pts[i % count];
-      const prev = pts[(i - 1 + count) % count];
-      const next = pts[(i + 1) % count];
-      const tangent = next.clone().sub(prev).normalize();
-      const side = new THREE.Vector3().crossVectors(p, tangent).normalize();
-      const a = p.clone().add(side.clone().multiplyScalar(width)).normalize().multiplyScalar(1.004);
-      const b = p.clone().sub(side.multiplyScalar(width)).normalize().multiplyScalar(1.004);
-      positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
-    }
-    for (let i = 0; i < count; i++) {
-      const a = i * 2;
-      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-    }
-    terminator.geometry.dispose();
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setIndex(indices);
-    terminator.geometry = geo;
-  }
-
-  function screenWidth(): number {
-    const fov = camera.fov * DEG;
-    const dist = Math.max(0.02, camera.position.length() - 1);
-    const world = (2.6 / Math.max(1, canvas.clientHeight)) * 2 * Math.tan(fov / 2) * dist;
-    return Math.min(0.01, Math.max(0.0006, world));
-  }
-
   const pointers = new Map<number, { x: number; y: number }>();
   let dragX = 0;
   let dragY = 0;
@@ -506,16 +500,10 @@ export function createGlobe(
 
   function render(): void {
     frame += 1;
-    const moving = Math.abs(tilt - tiltFor(altKm)) > 0.15;
-    if (!dirty && !moving && !sunDirty) return;
+    const moving = Math.abs(tilt - (smoothstep(700, 2000, altKm) * 8 + (1 - smoothstep(700, 2000, altKm)) * tiltFor(altKm))) > 0.15;
+    if (!dirty && !moving) return;
     updateCamera();
     syncTiles();
-    const width = screenWidth();
-    if (sunDirty || Math.abs(width - ribbonWidth) / ribbonWidth > 0.18) {
-      rebuildTerminator(width);
-      ribbonWidth = width;
-      sunDirty = false;
-    }
     renderer.render(scene, camera);
     dirty = moving;
     const mode = altKm < 450 ? 'Map' : 'Globe';
@@ -542,9 +530,36 @@ export function createGlobe(
       });
     },
     setSun(next) {
-      subsolar = next;
       shared.uSun.value.copy(toThree(latLonToVec(next.lat, next.lon)));
-      sunDirty = true;
+      dirty = true;
+    },
+    setRelief(elev, width, height, scale) {
+      const data = new Uint8Array(width * height * 4);
+      for (let row = 0; row < height; row++) {
+        const src = row * width;
+        const dstRow = height - 1 - row;
+        for (let col = 0; col < width; col++) {
+          const meters = elev[src + col] * scale;
+          const t = Math.max(0, Math.min(255, Math.round(((meters + 9000) / 20000) * 255)));
+          const dst = (dstRow * width + col) * 4;
+          data[dst] = t;
+          data[dst + 1] = t;
+          data[dst + 2] = t;
+          data[dst + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(data, width, height);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearFilter;
+      tex.generateMipmaps = false;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      shared.uHeight.value = tex;
+      shared.uTexel.value.set(1 / width, 1 / height);
+      shared.uBump.value = 2.2;
       dirty = true;
     },
     project(atLat, atLon) {
