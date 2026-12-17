@@ -105,19 +105,3 @@
   line-height: 1.35;
 }
 
-/* The phase page uses the top-left for the orbit diagram, so the button sits clear of it. */
-body[data-page="phase"] .mw-nav {
-  left: auto;
-  right: max(12px, env(safe-area-inset-right));
-}
-@media (min-width: 861px) {
-  body[data-page="phase"] .mw-nav {
-    right: min(400px, 42vw);
-    top: 18px;
-  }
-}
-@media (max-width: 860px) {
-  body[data-page="phase"] #title {
-    padding-right: 78px;
-  }
-}
