@@ -264,7 +264,7 @@ function showSources(): void {
     },
     {
       h: 'Day–night line',
-      p: 'Sunlight comes from the sub-solar point, from the same astronomy-engine ephemeris as the phase page, using the clock in this device. The night side is that lighting. A thin line marks the day–night edge and stays about one pixel wide at any zoom.',
+      p: 'Sunlight comes from the sub-solar point, from the same astronomy-engine ephemeris as the phase page, using the clock in this device. The night side is that lighting.',
     },
     {
       h: 'Landing sites',
@@ -404,10 +404,10 @@ function syncSun(date = new Date()): void {
   try {
     const geo = geocentricMoon(date);
     globe.setSun(geo.subsolar);
-    termEl.textContent = `Day–night line for ${date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`;
+    termEl.textContent = `Sunlight for ${date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}.`;
   } catch (err) {
     console.error(err);
-    termEl.textContent = 'The day–night line could not be computed.';
+    termEl.textContent = 'The sunlight direction could not be computed.';
   }
 }
 

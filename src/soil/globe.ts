@@ -45,7 +45,6 @@ void main() {
   vec3 N = normalize(p - east * (hE - hW) * uBump - north * (hN - hS) * uBump);
   vec3 sun = normalize(uSun);
   float mu = dot(N, sun);
-  float muEdge = dot(p, sun);
   /* Soft sunlight falloff. The night side stays dark, the way the phase page does. */
   float day = smoothstep(-0.02, 0.07, mu);
   vec3 raw = texture2D(uMap, vUv).rgb;
@@ -57,12 +56,7 @@ void main() {
   /* Overlays keep their color on the night side, with the photo's brightness so craters still show. */
   float lift = mix(0.8, 1.0, day);
   vec3 tinted = over * (0.48 + gray * 1.15) * lift;
-  vec3 color = mix(photo, tinted, uMix);
-  /* About one screen pixel wide at every zoom. fwidth is the change in mu across one pixel. */
-  float edge = max(fwidth(muEdge), 1e-5);
-  float line = 1.0 - smoothstep(edge * 0.15, edge * 1.05, abs(muEdge));
-  color = mix(color, vec3(0.96, 0.91, 0.72), line * 0.7);
-  gl_FragColor = vec4(color, 1.0);
+  gl_FragColor = vec4(mix(photo, tinted, uMix), 1.0);
 }
 `;
 
