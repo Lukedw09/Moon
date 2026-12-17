@@ -14,6 +14,8 @@ The calculation runs in your browser. Your location stays on this device. Times 
 - Crater, maria, and landing-site labels
 - Time scrubbing and playback
 - Altitude, azimuth, moonrise, moonset, and transit
+- A Home hub of Moon programs
+- Lunar Soil Explorer: a globe that becomes a flat map up close, with rock, iron, titanium, elevation, slope, ice chance, the day–night line, and landing sites
 
 ## Run locally
 
@@ -34,3 +36,4 @@ npm run build
 - Visual reference: [NASA SVS 2027 Moon Phases](https://svs.gsfc.nasa.gov/5691).
 - Feature names and coordinates: [IAU Gazetteer of Planetary Nomenclature](https://planetarynames.wr.usgs.gov/).
 - Ephemeris: [astronomy-engine](https://github.com/cosinekitty/astronomy), MIT license, © Don Cross.
+- Soil Explorer measurements and licenses: `public/soil/data/ATTRIBUTION.txt`. Rebuild the downsampled files with `scripts/prepare-soil.py` if the cached source rasters are present.

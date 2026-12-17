@@ -1,7 +1,7 @@
 {
   "name": "MoonWatch",
   "short_name": "MoonWatch",
-  "description": "Live lunar phase, libration, distance, and where to look from your location.",
+  "description": "Live lunar phase, libration, distance, and where to look from your location. One app, with a home of Moon programs.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -14,5 +14,9 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    { "name": "Home", "url": "./home/" },
+    { "name": "Soil Explorer", "url": "./soil/" }
   ]
 }

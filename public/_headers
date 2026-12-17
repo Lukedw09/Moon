@@ -1,0 +1,5 @@
+/soil/tiles/*
+  Cache-Control: public, max-age=31536000
+
+/soil/data/*
+  Cache-Control: public, max-age=604800
