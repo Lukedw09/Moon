@@ -224,7 +224,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 #orbit {
   position: absolute;
   /* Sit under the MENU button, which uses this same top-left corner. */
-  top: calc(max(10px, env(safe-area-inset-top)) + 44px);
+  top: calc(max(10px, env(safe-area-inset-top)) + 36px);
   left: max(12px, env(safe-area-inset-left));
   width: 340px;
   height: 300px;

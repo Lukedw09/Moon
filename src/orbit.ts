@@ -65,10 +65,10 @@ function mod360(deg: number): number {
   return ((deg % 360) + 360) % 360;
 }
 
-function viewOf(width: number, height: number): View {
+function viewOf(width: number, height: number, cyBias = 0): View {
   return {
     cx: width / 2,
-    cy: height / 2 + 6,
+    cy: height / 2 + 6 + cyBias,
     pxPerKm: (Math.min(width, height) / 2 - 36) / 410000,
   };
 }
@@ -315,8 +315,14 @@ export function advanceOrbitLabels(
   return { labels, ideals: ideals.map(cloneLabel) };
 }
 
-function buildOrbit(path: OrbitPath, width: number, height: number, measure: (text: string) => number) {
-  const g = viewOf(width, height);
+function buildOrbit(
+  path: OrbitPath,
+  width: number,
+  height: number,
+  measure: (text: string) => number,
+  cyBias = 0,
+) {
+  const g = viewOf(width, height, cyBias);
   const harm = fitDistance(path);
   const apo = apogeeLon(harm);
   const peri = mod360(apo + 180);
@@ -342,8 +348,9 @@ export function orbitFrame(
   width: number,
   height: number,
   measure: (text: string) => number,
+  cyBias = 0,
 ): OrbitFrame {
-  const built = buildOrbit(path, width, height, measure);
+  const built = buildOrbit(path, width, height, measure, cyBias);
   const labels = built.ideals.map(cloneLabel);
   containLabels(labels, width, height, built.g, built.harm);
   return { labels, ringRadii: built.ringRadii, ring: built.ring };
@@ -356,8 +363,9 @@ export function stepOrbitFrame(
   measure: (text: string) => number,
   prev: OrbitMotion | null,
   dtMs: number | null,
+  cyBias = 0,
 ): { frame: OrbitFrame; motion: OrbitMotion } {
-  const built = buildOrbit(path, width, height, measure);
+  const built = buildOrbit(path, width, height, measure, cyBias);
   const motion = advanceOrbitLabels(built.ideals, width, height, built.g, built.harm, prev, dtMs);
   return { frame: { labels: motion.labels, ringRadii: built.ringRadii, ring: built.ring }, motion };
 }
@@ -426,7 +434,8 @@ export function createOrbit(canvas: HTMLCanvasElement) {
     const box = resize(canvas);
     if (!box) return;
     const { ctx, w, h } = box;
-    const g = viewOf(w, h);
+    const desktop = window.matchMedia('(min-width: 861px)').matches;
+    const g = viewOf(w, h, desktop ? -36 : 0);
     const { cx, cy, pxPerKm } = g;
 
     ctx.strokeStyle = 'rgba(84, 108, 132, 0.55)';
@@ -445,12 +454,6 @@ export function createOrbit(canvas: HTMLCanvasElement) {
       ctx.stroke();
     }
 
-    ctx.font = '600 11px "Segoe UI", Helvetica, sans-serif';
-    ctx.fillStyle = '#fcfcfc';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText('Ecliptic Plane', 8, 16);
-
     const ariesLon = 0;
     const aries = projectLon(ariesLon, 430000, g);
     ctx.font = '15px Georgia, serif';
@@ -463,7 +466,7 @@ export function createOrbit(canvas: HTMLCanvasElement) {
     const sizeKey = `${w}x${h}`;
     const now = geo.date.getTime();
     const dt = shownMs == null || sizeKey !== shownSize ? null : now - shownMs;
-    const stepped = stepOrbitFrame(path, w, h, (line) => ctx.measureText(line).width, motion, dt);
+    const stepped = stepOrbitFrame(path, w, h, (line) => ctx.measureText(line).width, motion, dt, desktop ? -36 : 0);
     const frame = stepped.frame;
     motion = stepped.motion;
     shownMs = now;
@@ -510,6 +513,19 @@ export function createOrbit(canvas: HTMLCanvasElement) {
       label.lines.forEach((line, i) => {
         ctx.fillText(line, label.x, label.y + (i - (label.lines.length - 1) / 2) * LINE);
       });
+    }
+
+    ctx.font = '600 11px "Segoe UI", Helvetica, sans-serif';
+    ctx.fillStyle = '#fcfcfc';
+    if (desktop) {
+      const lowest = frame.labels.reduce((maxY, label) => Math.max(maxY, label.y + label.h / 2), cy + gridR);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText('Ecliptic Plane', cx, Math.min(h - 14, lowest + 6));
+    } else {
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('Ecliptic Plane', 8, 16);
     }
 
     const sunAng = (path.sunLon * Math.PI) / 180;
