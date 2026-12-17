@@ -28,8 +28,23 @@ describe('program links', () => {
   it('keeps the phase page at the site root and nests the new pages', () => {
     expect(pageHref('./', 'phase')).toBe('./');
     expect(pageHref('./', 'home')).toBe('./home/');
+    expect(pageHref('./', 'soil')).toBe('./soil/');
     expect(pageHref('../', 'soil')).toBe('../soil/');
     expect(PROGRAMS.map((program) => program.id)).toEqual(['phase', 'soil']);
+  });
+
+  it('does not rewrite /soil onto index.html', () => {
+    const rules = readFileSync('public/_redirects', 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() && !line.trim().startsWith('#'));
+    const text = rules.join('\n');
+    expect(text).not.toMatch(/soil/);
+    expect(text).toMatch(/\/home\s+\/\s+302/);
+    expect(text).toMatch(/\/home\/\s+\/\s+302/);
+    const manifest = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8')) as {
+      shortcuts: { url: string }[];
+    };
+    expect(manifest.shortcuts.map((item) => item.url)).toContain('./soil/');
   });
 
   it('does not pull the soil explorer into the phase page module', () => {

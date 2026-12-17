@@ -1,4 +1,6 @@
+# /home is not a page. Send old links to the phase page.
+# Do not rewrite /soil to /soil/index.html. Cloudflare already serves
+# soil/index.html at /soil/ and redirects /soil/index.html back to /soil/,
+# so that rewrite loops.
 /home    /   302
 /home/   /   302
-/soil    /soil/index.html   200
-/soil/   /soil/index.html   200
