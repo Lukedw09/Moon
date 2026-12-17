@@ -11,14 +11,14 @@ export interface Program {
 }
 
 /**
- * One entry per Moon program. The home hub and the menu both read this list,
+ * One entry per Moon program. The sidebar reads this list,
  * so a new program is a new object here plus its page.
  */
 export const PROGRAMS: Program[] = [
   {
     id: 'phase',
     page: 'phase',
-    menu: 'Phase',
+    menu: 'MoonWatch',
     title: 'MoonWatch',
     kicker: 'Live phase',
     summary: 'The Moon right now: phase, libration, distance, and where to look.',
@@ -26,7 +26,7 @@ export const PROGRAMS: Program[] = [
   {
     id: 'soil',
     page: 'soil',
-    menu: 'Soil Explorer',
+    menu: 'Lunar Soil Explorer',
     title: 'Lunar Soil Explorer',
     kicker: 'The ground',
     summary: 'Spin a Moon globe, zoom until the ground flattens, and click for the rock under that spot.',

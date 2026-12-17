@@ -256,7 +256,7 @@ body[data-mode="map"] .pin-label { display: block; }
     right: 8px;
     left: 8px;
     width: auto;
-    max-height: min(46dvh, 360px);
+    max-height: min(68dvh, 560px);
     border-radius: 16px;
   }
   #layers {

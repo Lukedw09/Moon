@@ -142,7 +142,17 @@ export function titaniumFact(wt: number | null): Fact {
   };
 }
 
-export function elevationFact(meters: number | null): Fact {
+function belowAverageSentence(rockKind?: string | null): string {
+  if (rockKind === 'mare') {
+    return 'This ground is lower than average. Lava often flooded low spots like this.';
+  }
+  if (rockKind === 'crater') {
+    return 'This ground is lower than average. That drop is the crater floor.';
+  }
+  return 'This ground is lower than average.';
+}
+
+export function elevationFact(meters: number | null, rockKind?: string | null): Fact {
   const numbers =
     meters == null
       ? 'No elevation in this cell.'
@@ -162,7 +172,7 @@ export function elevationFact(meters: number | null): Fact {
     return {
       label: 'Elevation',
       plain: 'Below average',
-      sentence: 'This ground is lower than average. Lava often flooded low spots like this.',
+      sentence: belowAverageSentence(rockKind),
       numbers,
     };
   }

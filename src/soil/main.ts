@@ -90,17 +90,13 @@ async function loadBinary(file: string, kind: 'int16' | 'uint16' | 'uint8'): Pro
   return new Uint8Array(buf);
 }
 
-function rockFact(lat: number, lon: number): Fact {
-  if (!meta || !grids) {
-    return {
-      label: 'Rock',
-      plain: 'Still loading',
-      sentence: 'The geologic map is still downloading.',
-      numbers: '',
-    };
-  }
+function unitAt(lat: number, lon: number): UnitInfo | null {
+  if (!meta || !grids) return null;
   const id = sample(grids.rock, meta.rock, lat, lon);
-  const unit = meta.units.find((item) => item.id === id);
+  return meta.units.find((item) => item.id === id) ?? null;
+}
+
+function rockFact(unit: UnitInfo | null): Fact {
   if (!unit) {
     return {
       label: 'Rock',
@@ -133,11 +129,12 @@ function factsAt(lat: number, lon: number): Fact[] {
   const elev = sample(grids.elevation, meta.elevation, lat, lon);
   const slope = slopeDegrees(grids.elevation, meta.elevation, lat, lon);
   const hydrogen = sample(grids.hydrogen, meta.hydrogen, lat, lon);
+  const unit = unitAt(lat, lon);
   return [
-    rockFact(lat, lon),
+    rockFact(unit),
     ironFact(feo),
     titaniumFact(tio),
-    elevationFact(elev),
+    elevationFact(elev, unit?.kind ?? null),
     slopeFact(slope),
     iceFact(lat, hydrogen, meta.hydrogen.ordinaryPpm, meta.hydrogen.highPpm, meta.hydrogen.poleLatitude),
   ];

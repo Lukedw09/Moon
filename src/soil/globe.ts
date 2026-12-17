@@ -37,8 +37,10 @@ void main() {
   float lon = atan(n.y, n.x);
   vec2 ouv = vec2(lon / 6.28318530718 + 0.5, lat / 3.14159265359 + 0.5);
   vec3 over = texture2D(uOverlay, ouv).rgb;
-  vec3 overLit = mix(over * night, over, max(day, 0.42));
-  gl_FragColor = vec4(mix(photo, overLit, uMix * 0.62), 1.0);
+  vec3 overLit = mix(over * night, over, max(day, 0.55));
+  float luma = dot(photo, vec3(0.299, 0.587, 0.114));
+  vec3 tinted = overLit * (0.55 + luma * 1.35);
+  gl_FragColor = vec4(mix(photo, tinted, uMix), 1.0);
 }
 `;
 
@@ -187,8 +189,8 @@ export function createGlobe(
   let frame = 0;
   let lat = 12;
   let lon = 18;
-  let altKm = 5600;
-  let tilt = 62;
+  let altKm = 7800;
+  let tilt = 8;
   let dirty = true;
   let subsolar: LonLat = { lat: 0, lon: 0 };
   let sunDirty = true;
@@ -328,7 +330,9 @@ export function createGlobe(
   }
 
   function updateCamera(): void {
-    tilt += (tiltFor(altKm) - tilt) * 0.12;
+    const far = smoothstep(700, 2000, altKm);
+    const wantedTilt = far * 8 + (1 - far) * tiltFor(altKm);
+    tilt += (wantedTilt - tilt) * 0.12;
     const { radial, north } = basis(lat, lon);
     const tiltRad = tilt * DEG;
     const offset = radial
@@ -341,7 +345,8 @@ export function createGlobe(
     if (camPos.length() < 1.012) camPos.setLength(1.012);
     camera.position.copy(camPos);
     camera.up.copy(north);
-    camera.lookAt(radial);
+    // Far away, look at the center so the whole disk sits in the frame.
+    camera.lookAt(radial.clone().multiplyScalar(1 - far));
     const clearance = camPos.length() - 1;
     camera.near = Math.max(0.00035, clearance * 0.06);
     camera.far = camPos.length() + 4;

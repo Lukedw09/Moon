@@ -5,7 +5,7 @@ function page(name: string): string {
 }
 
 // Relative asset URLs so the same build works at the domain root and under /moon/.
-// Each page is a real HTML file so /home and /soil survive a refresh on static hosting.
+// /soil is a real HTML file so a refresh works. /home only redirects to /.
 export default defineConfig({
   appType: 'mpa',
   base: './',
@@ -16,7 +16,6 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: page('index.html'),
-        home: page('home/index.html'),
         soil: page('soil/index.html'),
       },
     },

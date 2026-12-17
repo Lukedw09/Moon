@@ -97,6 +97,9 @@ describe('plain language', () => {
     expect(ironFact(16).plain).toBe('High');
     expect(titaniumFact(0.2).plain).toBe('Very low');
     expect(elevationFact(-5000).plain).toBe('Deep basin');
+    expect(elevationFact(-2000, 'mare').sentence).toContain('Lava');
+    expect(elevationFact(-2000, 'crater').sentence).not.toContain('Lava');
+    expect(elevationFact(-2000, 'highland').sentence).not.toContain('Lava');
   });
 
   it('says ice is unlikely away from the poles', () => {
