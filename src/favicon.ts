@@ -17,13 +17,28 @@ export interface FaviconDrawState {
   at: number;
 }
 
+export interface FaviconEclipse {
+  mode: 'none' | 'lunar' | 'solar';
+  /** 0–1. Umbral depth for a lunar eclipse, obscuration for a solar eclipse. */
+  depth: number;
+  sunX?: number;
+  sunY?: number;
+  ratio?: number;
+}
+
 export type FaviconDrawDecision = 'draw' | 'wait' | 'skip';
 
-export function faviconBucket(phaseAngleDeg: number, waxing: boolean): string {
+export function faviconBucket(phaseAngleDeg: number, waxing: boolean, eclipse?: FaviconEclipse): string {
   const turns = ((phaseAngleDeg % 360) + 360) % 360;
   const steps = Math.round(360 / FAVICON_BUCKET_DEG);
   const bucket = Math.round(turns / FAVICON_BUCKET_DEG) % steps;
-  return `${waxing ? 'wax' : 'wan'}:${bucket}`;
+  const base = `${waxing ? 'wax' : 'wan'}:${bucket}`;
+  if (!eclipse || eclipse.mode === 'none') return base;
+  const depth = Math.round(Math.min(1, Math.max(0, eclipse.depth)) * 10);
+  if (eclipse.mode === 'lunar') return `${base}:L${depth}`;
+  const sx = Math.round((eclipse.sunX ?? 0) * 4);
+  const sy = Math.round((eclipse.sunY ?? 0) * 4);
+  return `${base}:S${depth}:${sx}:${sy}`;
 }
 
 /** Draw when the icon would change, but not more than a few times a second. */
@@ -32,8 +47,9 @@ export function faviconDrawDecision(
   phaseAngleDeg: number,
   waxing: boolean,
   now: number,
+  eclipse?: FaviconEclipse,
 ): FaviconDrawDecision {
-  const bucket = faviconBucket(phaseAngleDeg, waxing);
+  const bucket = faviconBucket(phaseAngleDeg, waxing, eclipse);
   if (state && state.bucket === bucket) return 'skip';
   if (state && now - state.at < FAVICON_MIN_INTERVAL_MS) return 'wait';
   return 'draw';
@@ -58,7 +74,16 @@ function blend(data: Uint8ClampedArray, i: number, r: number, g: number, b: numb
  * Phase disk from paintPhase, inset enough for a hairline.
  * The shadow side is lifted just enough to read at 16px, and a new moon keeps a pale limb.
  */
-export function paintFavicon(ctx: CanvasRenderingContext2D, phaseAngleDeg: number, waxing: boolean): void {
+export function paintFavicon(
+  ctx: CanvasRenderingContext2D,
+  phaseAngleDeg: number,
+  waxing: boolean,
+  eclipse?: FaviconEclipse,
+): void {
+  if (eclipse?.mode === 'solar') {
+    paintSolarFavicon(ctx, eclipse);
+    return;
+  }
   const canvas = ctx.canvas;
   const w = canvas.width;
   const h = canvas.height;
@@ -124,6 +149,70 @@ export function paintFavicon(ctx: CanvasRenderingContext2D, phaseAngleDeg: numbe
       }
     }
   }
+  if (eclipse?.mode === 'lunar' && eclipse.depth > 0.02) tintCopper(img.data, eclipse.depth);
+  ctx.putImageData(img, 0, 0);
+}
+
+function tintCopper(data: Uint8ClampedArray, depth: number): void {
+  const mix = Math.min(0.84, Math.max(0, depth));
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 8) continue;
+    const lum = (data[i] + data[i + 1] + data[i + 2]) / 3;
+    const r = Math.min(255, lum * 1.2 + 36);
+    const g = lum * 0.42;
+    const b = lum * 0.24;
+    data[i] = Math.round(data[i] + (r - data[i]) * mix);
+    data[i + 1] = Math.round(data[i + 1] + (g - data[i + 1]) * mix);
+    data[i + 2] = Math.round(data[i + 2] + (b - data[i + 2]) * mix);
+  }
+}
+
+/** A 32px Sun with the Moon in front. Corona only when the Sun is fully covered. */
+function paintSolarFavicon(ctx: CanvasRenderingContext2D, eclipse: FaviconEclipse): void {
+  const canvas = ctx.canvas;
+  const w = canvas.width;
+  const h = canvas.height;
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const cx = (w - 1) / 2;
+  const cy = (h - 1) / 2;
+  const moonR = w * 0.3;
+  const ratio = Math.min(1.35, Math.max(0.72, eclipse.ratio ?? 1));
+  const sunR = moonR * ratio;
+  const ox = (eclipse.sunX ?? 0) * moonR;
+  const oy = -((eclipse.sunY ?? 0) * moonR);
+  const corona = eclipse.depth >= 0.999;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const sunD = Math.hypot(x - (cx + ox), y - (cy + oy));
+      const moonD = Math.hypot(x - cx, y - cy);
+      const i = (y * w + x) * 4;
+      if (moonD <= moonR) {
+        data[i] = 16;
+        data[i + 1] = 16;
+        data[i + 2] = 24;
+        data[i + 3] = 255;
+        continue;
+      }
+      if (sunD <= sunR) {
+        const rho = sunD / sunR;
+        const limb = 0.55 + 0.45 * Math.sqrt(Math.max(0, 1 - rho * rho));
+        data[i] = Math.round(255 * limb);
+        data[i + 1] = Math.round(236 * limb);
+        data[i + 2] = Math.round(196 * limb);
+        data[i + 3] = 255;
+        continue;
+      }
+      if (corona && sunD < sunR * 2.15) {
+        const glow = Math.max(0, 1 - (sunD / sunR - 1) / 1.15);
+        const a = glow * glow * 0.9;
+        data[i] = Math.round(214 * a);
+        data[i + 1] = Math.round(224 * a);
+        data[i + 2] = Math.round(238 * a);
+        data[i + 3] = Math.round(255 * a);
+      }
+    }
+  }
   ctx.putImageData(img, 0, 0);
 }
 
@@ -138,12 +227,18 @@ function setIconHref(href: string): void {
   else document.head.append(link);
 }
 
+interface FaviconSample {
+  phaseAngleDeg: number;
+  waxing: boolean;
+  eclipse?: FaviconEclipse;
+}
+
 export function createFavicon(options: {
   /** True when the on-screen clock is the live clock. */
   live: () => boolean;
   /** Phase at the app's displayed time, for a tab left in the background. */
-  phase: () => { phaseAngleDeg: number; waxing: boolean };
-}): { sync(phaseAngleDeg: number, waxing: boolean): void } {
+  phase: () => FaviconSample;
+}): { sync(phaseAngleDeg: number, waxing: boolean, eclipse?: FaviconEclipse): void } {
   const canvas = document.createElement('canvas');
   canvas.width = FAVICON_PX;
   canvas.height = FAVICON_PX;
@@ -151,16 +246,16 @@ export function createFavicon(options: {
   if (!ctx) return { sync() {} };
 
   let state: FaviconDrawState | null = null;
-  let pending: { phaseAngleDeg: number; waxing: boolean } | null = null;
+  let pending: FaviconSample | null = null;
   let timer = 0;
   let lastHref = '';
 
-  function draw(phaseAngleDeg: number, waxing: boolean, now: number): void {
-    paintFavicon(ctx!, phaseAngleDeg, waxing);
+  function draw(sample: FaviconSample, now: number): void {
+    paintFavicon(ctx!, sample.phaseAngleDeg, sample.waxing, sample.eclipse);
     const href = canvas.toDataURL('image/png');
     if (href !== lastHref) setIconHref(href);
     lastHref = href;
-    state = { bucket: faviconBucket(phaseAngleDeg, waxing), at: now };
+    state = { bucket: faviconBucket(sample.phaseAngleDeg, sample.waxing, sample.eclipse), at: now };
     pending = null;
     if (timer) {
       window.clearTimeout(timer);
@@ -177,7 +272,7 @@ export function createFavicon(options: {
     timer = 0;
     if (!pending) return;
     const now = performance.now();
-    const decision = faviconDrawDecision(state, pending.phaseAngleDeg, pending.waxing, now);
+    const decision = faviconDrawDecision(state, pending.phaseAngleDeg, pending.waxing, now, pending.eclipse);
     if (decision === 'skip') {
       pending = null;
       return;
@@ -186,23 +281,23 @@ export function createFavicon(options: {
       schedule(FAVICON_MIN_INTERVAL_MS - (now - (state?.at ?? now)));
       return;
     }
-    draw(pending.phaseAngleDeg, pending.waxing, now);
+    draw(pending, now);
   }
 
-  function sync(phaseAngleDeg: number, waxing: boolean): void {
+  function sync(phaseAngleDeg: number, waxing: boolean, eclipse?: FaviconEclipse): void {
     try {
       const now = performance.now();
-      const decision = faviconDrawDecision(state, phaseAngleDeg, waxing, now);
+      const decision = faviconDrawDecision(state, phaseAngleDeg, waxing, now, eclipse);
       if (decision === 'skip') {
         pending = null;
         return;
       }
       if (decision === 'wait') {
-        pending = { phaseAngleDeg, waxing };
+        pending = { phaseAngleDeg, waxing, eclipse };
         schedule(FAVICON_MIN_INTERVAL_MS - (now - (state?.at ?? 0)));
         return;
       }
-      draw(phaseAngleDeg, waxing, now);
+      draw({ phaseAngleDeg, waxing, eclipse }, now);
     } catch (err) {
       console.error(err);
     }
@@ -212,7 +307,7 @@ export function createFavicon(options: {
     if (!options.live()) return;
     try {
       const phase = options.phase();
-      sync(phase.phaseAngleDeg, phase.waxing);
+      sync(phase.phaseAngleDeg, phase.waxing, phase.eclipse);
     } catch (err) {
       console.error(err);
     }

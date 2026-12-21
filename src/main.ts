@@ -2,6 +2,18 @@ import './style.css';
 import { mountNav } from './nav';
 import { createDial } from './dial';
 import {
+  eclipseListing,
+  lunarEclipseAt,
+  nextLunarEclipse,
+  nextSolarEclipse,
+  solarEclipseAt,
+  type EclipseListing,
+  type LunarEclipseState,
+  type SolarEclipseState,
+  type UpcomingLunarEclipse,
+  type UpcomingSolarEclipse,
+} from './eclipse';
+import {
   LOS_ANGELES,
   geocentricMoon,
   localCircumstances,
@@ -13,7 +25,7 @@ import {
   type Place,
   type QuarterEvent,
 } from './ephemeris';
-import { createFavicon } from './favicon';
+import { createFavicon, type FaviconEclipse } from './favicon';
 import { formatLocalClock, formatOffset } from './format';
 import { advanceSimTime, playbackLabel, DEFAULT_PLAYBACK_RATE } from './playback';
 import { createLabels } from './labels';
@@ -36,6 +48,7 @@ const offsetLabel = document.querySelector('#offset-label') as HTMLElement;
 const locLabel = document.querySelector('#loc-label') as HTMLElement;
 const locNote = document.querySelector('#loc-note') as HTMLElement;
 const statusEl = document.querySelector('#status') as HTMLElement;
+const eclipseBadge = document.querySelector('#eclipse-badge') as HTMLElement;
 const distMoon = document.querySelector('#dist-moon') as HTMLCanvasElement;
 const distRoot = document.querySelector('#distance') as HTMLElement;
 const ticks = document.querySelector('#dist-ticks') as HTMLElement;
@@ -127,13 +140,36 @@ const scene = createScene(canvas, (level) => {
 const labels = createLabels(labelLayer, (lat, lon) => scene.project(lat, lon));
 const orbit = createOrbit(orbitCanvas);
 const dial = createDial(dialGl, dial2d, scene.mesh());
-const readout = createReadout(readoutEl, () => place.label);
+const readout = createReadout(readoutEl, () => place.label, jumpTo);
+
+function faviconEclipse(lunar: LunarEclipseState, solar: SolarEclipseState): FaviconEclipse {
+  if (solar.kind !== 'none') {
+    return {
+      mode: 'solar',
+      depth: solar.obscuration,
+      sunX: solar.sunX,
+      sunY: solar.sunY,
+      ratio: solar.radiusRatio,
+    };
+  }
+  if (lunar.kind === 'total') return { mode: 'lunar', depth: 1 };
+  if (lunar.kind === 'partial') return { mode: 'lunar', depth: Math.min(1, 0.35 + 0.65 * Math.max(0, lunar.umbralMagnitude)) };
+  if (lunar.kind === 'penumbral') return { mode: 'lunar', depth: Math.min(0.28, 0.22 * Math.max(0, lunar.penumbralMagnitude)) };
+  return { mode: 'none', depth: 0 };
+}
 
 const favicon = createFavicon({
   live: () => live && !playing,
   phase: () => {
-    const geo = geocentricMoon(currentDate());
-    return { phaseAngleDeg: geo.phaseAngleDeg, waxing: geo.waxing };
+    const date = currentDate();
+    const geo = geocentricMoon(date);
+    let eclipse: FaviconEclipse = { mode: 'none', depth: 0 };
+    try {
+      eclipse = faviconEclipse(lunarEclipseAt(date, place), solarEclipseAt(date, place));
+    } catch (err) {
+      console.error(err);
+    }
+    return { phaseAngleDeg: geo.phaseAngleDeg, waxing: geo.waxing, eclipse };
   },
 });
 
@@ -142,6 +178,8 @@ let slowAt = 0;
 let slowKey = '';
 let local: LocalMoon | null = null;
 let quarters: QuarterEvent[] = [];
+let nextLunar: UpcomingLunarEclipse | null = null;
+let nextSolar: UpcomingSolarEclipse | null = null;
 
 function refresh(now = performance.now(), forceText = false): void {
   const date = currentDate();
@@ -152,8 +190,16 @@ function refresh(now = performance.now(), forceText = false): void {
     console.error(err);
     return;
   }
-  favicon.sync(geo.phaseAngleDeg, geo.waxing);
-  scene.update(geo);
+  let lunar: LunarEclipseState | null = null;
+  let solar: SolarEclipseState | null = null;
+  try {
+    lunar = lunarEclipseAt(date, place);
+    solar = solarEclipseAt(date, place);
+  } catch (err) {
+    console.error(err);
+  }
+  favicon.sync(geo.phaseAngleDeg, geo.waxing, lunar && solar ? faviconEclipse(lunar, solar) : { mode: 'none', depth: 0 });
+  scene.update(geo, lunar && solar ? { lunar, solar } : undefined);
   const wantText = forceText || !playing || now - lastTick >= TEXT_MS;
   if (wantText) {
     const key = `${place.label}:${place.latitude.toFixed(3)}:${place.longitude.toFixed(3)}:${Math.round(date.getTime() / 60000)}`;
@@ -161,6 +207,8 @@ function refresh(now = performance.now(), forceText = false): void {
       try {
         local = localCircumstances(date, place);
         quarters = upcomingQuarters(date);
+        nextLunar = nextLunarEclipse(date, place);
+        nextSolar = nextSolarEclipse(date, place);
       } catch (err) {
         console.error(err);
         local = {
@@ -191,7 +239,22 @@ function refresh(now = performance.now(), forceText = false): void {
   distMoon.style.left = `${t * 100}%`;
   paintPhase(distCtx, distMoon.width, distMoon.height, geo.phaseAngleDeg, geo.waxing);
   if (wantText && local) {
-    readout.update(geo, local, quarters, place);
+    const listing: EclipseListing | null =
+      lunar && solar && nextLunar && nextSolar ? eclipseListing(lunar, solar, nextLunar, nextSolar, place) : null;
+    readout.update(geo, local, quarters, place, listing);
+    if (listing?.live) {
+      eclipseBadge.hidden = false;
+      eclipseBadge.textContent = listing.live;
+      eclipseBadge.classList.toggle('solar', listing.liveKind === 'solar');
+      eclipseBadge.classList.toggle('lunar', listing.liveKind === 'lunar');
+    } else {
+      eclipseBadge.hidden = true;
+      eclipseBadge.textContent = '';
+    }
+    canvas.setAttribute(
+      'aria-label',
+      listing?.live ? listing.live : 'The Moon as it looks from Earth right now',
+    );
     renderStatus(date);
     locLabel.textContent = place.label;
     syncSlider();
@@ -234,6 +297,12 @@ function requestLocation(announce: boolean): void {
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 },
   );
+}
+
+function jumpTo(date: Date): void {
+  stopPlayback();
+  setPinned(date);
+  refresh(performance.now(), true);
 }
 
 function step(deltaMs: number): void {

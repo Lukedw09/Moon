@@ -73,6 +73,10 @@ export function explanation(id: string, placeLabel: string): Explanation {
       title: 'Upcoming phases',
       body: 'The next new moon, first quarter, full moon, and last quarter. Each time is in your local timezone, with Universal Time on the line below. New moon is the start of the cycle. First quarter is half lit and growing. Full moon is fully lit. Last quarter is half lit and shrinking. These are the instants of the phase, not the whole day.',
     },
+    eclipse: {
+      title: 'Eclipse',
+      body: `What the shadow is doing at this moment. A lunar eclipse is the Moon passing through Earth’s shadow: penumbral is a soft dimming, partial is a curved bite of the umbra, and total is the coppery Moon once it is fully inside. A solar eclipse is the Moon crossing the Sun as seen from ${where}. The overlap is the real one for this place: outside the path of totality the Sun stays a crescent, and the corona appears only when the Moon’s disk actually covers the Sun. If the Moon or the Sun is below the horizon, the line says so. Watch peak under Eclipses jumps the clock to the middle of the next one.`,
+    },
   };
   return texts[id] ?? { title: 'Moon', body: 'A measured property of the Moon at the selected time.' };
 }
