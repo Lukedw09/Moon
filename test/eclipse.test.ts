@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { MOON_FRAGMENT_SHADER } from '../src/scene';
 import * as A from 'astronomy-engine';
 import { LOS_ANGELES, type Place } from '../src/ephemeris';
 import {
@@ -12,6 +14,10 @@ import {
   solarCoverageKind,
   solarEclipseAt,
   solarStatusLine,
+  UMBRAL_SHADE,
+  umbralShade,
+  type LunarEclipseState,
+  type UmbraShade,
 } from '../src/eclipse';
 
 const NEW_YORK: Place = {
@@ -224,5 +230,159 @@ describe('upcoming eclipses', () => {
     expect(ny.obscuration).toBeGreaterThan(0.8);
     expect(ny.obscuration).toBeLessThan(0.98);
     expect(ny.aboveHorizon).toBe(true);
+  });
+});
+
+/** About an hour after the 3 March 2026 total lunar eclipse, near 65% umbral. */
+const PARTIAL_65 = new Date('2026-03-03T12:32:40.289Z');
+
+function luminance(rgb: readonly [number, number, number]): number {
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function shadeOnAxis(state: LunarEclipseState, along: number): UmbraShade {
+  const axis = Math.hypot(state.shadowX, state.shadowY) || 1;
+  const x = (state.shadowX / axis) * along;
+  const y = (state.shadowY / axis) * along;
+  const distance = Math.hypot(x - state.shadowX, y - state.shadowY);
+  return umbralShade(distance, state.umbraRadii, state.penumbraRadii);
+}
+
+/** Distance from the shadow axis where the umbra weight crosses `weight`, searching outward. */
+function featherCrossing(weight: number, umbra: number, penumbra: number): number {
+  let lo = umbra - 1;
+  let hi = umbra + 1;
+  for (let i = 0; i < 48; i++) {
+    const mid = (lo + hi) / 2;
+    if (umbralShade(mid, umbra, penumbra).umbra > weight) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+describe('lunar eclipse shading profile', () => {
+  const umbra = 2.7;
+  const penumbra = 4.8;
+
+  it('feathers the umbra across roughly 0.12–0.20 Moon radii', () => {
+    expect(UMBRAL_SHADE.featherRadii).toBeGreaterThanOrEqual(0.12);
+    expect(UMBRAL_SHADE.featherRadii).toBeLessThanOrEqual(0.2);
+
+    const edge = umbralShade(umbra, umbra, penumbra);
+    expect(edge.umbra).toBeCloseTo(0.5, 5);
+    expect(edge.sunlight).toBeCloseTo(0.5, 5);
+    expect(umbralShade(umbra - 0.16, umbra, penumbra).umbra).toBeGreaterThan(0.98);
+    expect(umbralShade(umbra + 0.16, umbra, penumbra).umbra).toBeLessThan(0.02);
+
+    const soft = featherCrossing(0.02, umbra, penumbra) - featherCrossing(0.98, umbra, penumbra);
+    expect(soft).toBeGreaterThanOrEqual(0.12);
+    expect(soft).toBeLessThanOrEqual(0.2);
+
+    let steepest = 0;
+    for (let d = umbra - 0.4; d <= umbra + 0.4; d += 0.02) {
+      const drop = umbralShade(d, umbra, penumbra).umbra - umbralShade(d + 0.02, umbra, penumbra).umbra;
+      steepest = Math.max(steepest, drop);
+    }
+    expect(steepest).toBeLessThan(0.22);
+  });
+
+  it('deepens from bright amber at the umbral rim to dark copper at the shadow center', () => {
+    const rim = umbralShade(umbra - 0.22, umbra, penumbra);
+    const deep = umbralShade(0.2, umbra, penumbra);
+    expect(rim.umbra).toBe(1);
+    expect(deep.umbra).toBe(1);
+    expect(rim.depth).toBeLessThan(0.15);
+    expect(deep.depth).toBeGreaterThan(0.85);
+    expect(luminance(rim.rgb)).toBeGreaterThan(luminance(deep.rgb) * 2);
+    expect(rim.rgb[0]).toBeGreaterThan(rim.rgb[1]);
+    expect(rim.rgb[1] / rim.rgb[0]).toBeGreaterThan(deep.rgb[1] / deep.rgb[0]);
+    expect(deep.rgb[0]).toBeGreaterThan(deep.rgb[1] * 3);
+    expect(deep.rgb[0]).toBeGreaterThan(deep.rgb[2] * 4);
+  });
+
+  it('dusks to a cool neutral just outside the umbra and stays bright farther out', () => {
+    const full = umbralShade(penumbra + 0.4, umbra, penumbra);
+    const dusk = umbralShade(umbra + 0.16, umbra, penumbra);
+    const sun = UMBRAL_SHADE.sunColor.map((channel) => channel * UMBRAL_SHADE.sunGain) as [
+      number,
+      number,
+      number,
+    ];
+    expect(full.umbra).toBe(0);
+    expect(full.rgb[0]).toBeCloseTo(sun[0], 5);
+    expect(full.rgb[1]).toBeCloseTo(sun[1], 5);
+    expect(full.rgb[2]).toBeCloseTo(sun[2], 5);
+    expect(dusk.umbra).toBeLessThan(0.02);
+    expect(luminance(dusk.rgb)).toBeLessThan(luminance(full.rgb) * 0.92);
+    expect(luminance(dusk.rgb)).toBeGreaterThan(luminance(full.rgb) * 0.65);
+    const rim = umbralShade(umbra - 0.22, umbra, penumbra);
+    const duskWarmth = dusk.rgb[0] - dusk.rgb[2];
+    const rimWarmth = rim.rgb[0] - rim.rgb[2];
+    expect(duskWarmth).toBeLessThan(rimWarmth * 0.35);
+    expect(dusk.rgb[2] / dusk.rgb[0]).toBeGreaterThan(0.9);
+  });
+
+  it('keeps a ~65% partial bright on the sunlit limb and copper inside the umbra', () => {
+    const state = lunarEclipseAt(PARTIAL_65, LOS_ANGELES);
+    expect(state.kind).toBe('partial');
+    expect(state.umbralMagnitude).toBeGreaterThan(0.6);
+    expect(state.umbralMagnitude).toBeLessThan(0.7);
+
+    const bright = shadeOnAxis(state, -1);
+    const center = shadeOnAxis(state, 0);
+    const bitten = shadeOnAxis(state, 1);
+    const sun = umbralShade(state.penumbraRadii + 0.5, state.umbraRadii, state.penumbraRadii);
+
+    expect(bright.umbra).toBe(0);
+    expect(luminance(bright.rgb)).toBeGreaterThan(luminance(sun.rgb) * 0.97);
+    expect(Math.abs(bright.rgb[0] - bright.rgb[2])).toBeLessThan(0.25);
+    expect(bitten.umbra).toBe(1);
+    expect(bitten.rgb[0]).toBeGreaterThan(bitten.rgb[2] * 3);
+    expect(luminance(bitten.rgb)).toBeLessThan(luminance(center.rgb));
+    expect(luminance(center.rgb)).toBeLessThan(luminance(bright.rgb) * 0.7);
+    expect(luminance(bright.rgb)).toBeGreaterThan(luminance(bitten.rgb) * 3);
+
+    const entered = featherCrossing(0.9, state.umbraRadii, state.penumbraRadii);
+    const left = featherCrossing(0.1, state.umbraRadii, state.penumbraRadii);
+    expect(left - entered).toBeGreaterThanOrEqual(0.12);
+    expect(left - entered).toBeLessThanOrEqual(0.2);
+  });
+
+  it('keeps totality copper, brighter on the limb nearest the umbral edge', () => {
+    const peak = A.SearchLunarEclipse(new Date('2026-02-01T00:00:00Z')).peak.date;
+    const state = lunarEclipseAt(peak, LOS_ANGELES);
+    expect(state.kind).toBe('total');
+    const edgeLimb = shadeOnAxis(state, -1);
+    const center = shadeOnAxis(state, 0);
+    const farLimb = shadeOnAxis(state, 1);
+    expect(edgeLimb.umbra).toBeGreaterThan(0.95);
+    expect(center.umbra).toBe(1);
+    expect(farLimb.umbra).toBe(1);
+    expect(edgeLimb.depth).toBeLessThan(farLimb.depth);
+    expect(luminance(edgeLimb.rgb)).toBeGreaterThan(luminance(farLimb.rgb) * 1.4);
+    expect(edgeLimb.rgb[0]).toBeGreaterThan(edgeLimb.rgb[1]);
+    expect(farLimb.rgb[0]).toBeGreaterThan(farLimb.rgb[1] * 3);
+    expect(luminance(edgeLimb.rgb)).toBeGreaterThan(luminance(center.rgb));
+  });
+
+  it('uses the same feather in the Moon shader the orientation dial shares', () => {
+    const shader = readFileSync(new URL('../src/scene.ts', import.meta.url), 'utf8');
+    expect(shader).toContain('UMBRAL_SHADE.featherRadii');
+    expect(shader).toContain('UMBRAL_SHADE.rimColor');
+    expect(shader).toContain('UMBRAL_SHADE.coreColor');
+    expect(shader).toContain('UMBRAL_SHADE.duskColor');
+    expect(shader).not.toContain('smoothstep(-0.01, 0.025');
+    const dial = readFileSync(new URL('../src/dial.ts', import.meta.url), 'utf8');
+    expect(dial).toContain('source.clone()');
+    expect(MOON_FRAGMENT_SHADER).toContain('0.2000');
+    expect(MOON_FRAGMENT_SHADER).toContain('1.0000');
+    const calls = [...MOON_FRAGMENT_SHADER.matchAll(/smoothstep\(([^)]*)\)/g)].map((match) => match[1]);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const args of calls) {
+      for (const token of args.split(',')) {
+        const trimmed = token.trim();
+        expect(trimmed, `smoothstep(${args})`).not.toMatch(/^-?\d+$/);
+      }
+    }
   });
 });

@@ -19,6 +19,43 @@ export const DANJON = 1.02;
 /** Show the Sun once it is this close to the Moon on the sky. */
 export const SUN_APPROACH_DEG = 5;
 
+/**
+ * Umbra shading shared by `umbralShade` and the Moon fragment shader.
+ * Distances are Moon radii. The feather is the full smoothstep width across
+ * the geometric umbra edge: wide enough to read as atmosphere and the Sun's
+ * disk, narrow enough that a partial eclipse stays obviously partial.
+ */
+export const UMBRAL_SHADE = {
+  /** Full soft-edge width. 0.20 radii is 10% of the Moon's apparent diameter. */
+  featherRadii: 0.2,
+  /** How far outside the umbra the cool penumbral dusk is still visible. */
+  penumbraDuskRadii: 0.5,
+  /** Sunlight scale where the penumbra meets the umbra. */
+  duskFloor: 0.78,
+  /** How far the inner penumbra shifts from sunlight toward a cool gray. */
+  duskTint: 0.62,
+  sunGain: 1.35,
+  sunColor: [1.08, 1.02, 0.94] as const,
+  /** Cool-neutral penumbra, just outside the copper. */
+  duskColor: [0.74, 0.78, 0.86] as const,
+  /** Warm amber at the outer rim of the umbra. */
+  rimColor: [1.62, 0.58, 0.22] as const,
+  /** Deep copper toward the center of Earth's shadow. */
+  coreColor: [0.78, 0.13, 0.05] as const,
+  rimAmp: 0.86,
+  coreAmp: 0.44,
+  /** Depth (0 at the rim, 1 on the shadow axis) at which the core color is reached. */
+  colorDepth: 0.55,
+  /** Depth at which the umbra has fallen to its core brightness. */
+  ampDepth: 0.72,
+  geoFadeLo: 0.85,
+  geoFadeHi: 1,
+  minUmbra: 0.25,
+  minPenumbraSpan: 0.3,
+  /** Residual earthshine once direct sunlight is gone. */
+  umbraEarthshine: 0.12,
+} as const;
+
 const RAD = A.RAD2DEG;
 
 export type LunarKind = 'none' | 'penumbral' | 'partial' | 'total';
@@ -205,6 +242,81 @@ function cross(a: Vec3, b: Vec3): Vec3 {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0 || 1)));
   return t * t * (3 - 2 * t);
+}
+
+function clamp01(x: number): number {
+  return Math.min(1, Math.max(0, x));
+}
+
+function mix(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+type Rgb = readonly [number, number, number];
+
+function mixRgb(a: Rgb, b: Rgb, t: number): [number, number, number] {
+  return [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+}
+
+function scaleRgb(c: Rgb, s: number): [number, number, number] {
+  return [c[0] * s, c[1] * s, c[2] * s];
+}
+
+export interface UmbraShade {
+  /** Direct-sun weight. 1 in full sunlight, 0 deep in the umbra. */
+  sunlight: number;
+  /** Refracted-umbra weight. 0 outside the feather, 1 inside it. */
+  umbra: number;
+  /** 0 on the umbral rim, 1 on the axis of Earth's shadow. */
+  depth: number;
+  /**
+   * Linear RGB for a neutral albedo facing the Sun.
+   * The shader multiplies sunlight by the lunar Lambert term and the umbra by
+   * a milder relief term; those are not folded into `rgb`.
+   */
+  rgb: [number, number, number];
+}
+
+/**
+ * Color of Earth's shadow on the Moon at `distanceRadii` from the shadow axis.
+ * `umbralShade` and the fragment shader in `scene.ts` use `UMBRAL_SHADE` and
+ * the same curve, so the main Moon and the orientation dial feather together.
+ */
+export function umbralShade(distanceRadii: number, umbraRadii: number, penumbraRadii: number): UmbraShade {
+  const edge = distanceRadii - umbraRadii;
+  const half = UMBRAL_SHADE.featherRadii * 0.5;
+  const umbra = 1 - smoothstep(-half, half, edge);
+  const sunlight = 1 - umbra;
+  const geoSpan = Math.max(penumbraRadii - umbraRadii, UMBRAL_SHADE.minPenumbraSpan);
+  const geo = clamp01(Math.max(edge, 0) / geoSpan);
+  const penT = clamp01(edge / UMBRAL_SHADE.penumbraDuskRadii);
+  const dusk =
+    (1 - smoothstep(0, 1, penT)) * (1 - smoothstep(UMBRAL_SHADE.geoFadeLo, UMBRAL_SHADE.geoFadeHi, geo));
+  const sunScale = mix(1, UMBRAL_SHADE.duskFloor, dusk);
+  const sunTint = mixRgb(UMBRAL_SHADE.sunColor, UMBRAL_SHADE.duskColor, dusk * UMBRAL_SHADE.duskTint);
+  const sunRgb = scaleRgb(sunTint, UMBRAL_SHADE.sunGain * sunScale);
+  const depth = clamp01((umbraRadii - distanceRadii) / Math.max(umbraRadii, UMBRAL_SHADE.minUmbra));
+  const bloodCol = mixRgb(
+    UMBRAL_SHADE.rimColor,
+    UMBRAL_SHADE.coreColor,
+    smoothstep(0, UMBRAL_SHADE.colorDepth, depth),
+  );
+  const bloodAmp = mix(
+    UMBRAL_SHADE.rimAmp,
+    UMBRAL_SHADE.coreAmp,
+    smoothstep(0, UMBRAL_SHADE.ampDepth, depth),
+  );
+  const bloodRgb = scaleRgb(bloodCol, bloodAmp);
+  return {
+    sunlight,
+    umbra,
+    depth,
+    rgb: [
+      sunRgb[0] * sunlight + bloodRgb[0] * umbra,
+      sunRgb[1] * sunlight + bloodRgb[1] * umbra,
+      sunRgb[2] * sunlight + bloodRgb[2] * umbra,
+    ],
+  };
 }
 
 function observerOf(place: Place): A.Observer {

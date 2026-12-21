@@ -27,6 +27,7 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
   renderer.toneMapping = THREE.NoToneMapping;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(28, 1, 0.05, 30);
+  // Same material as the main Moon, including the feathered umbral shader.
   const moon = source.clone();
   scene.add(moon);
   const tmp = new THREE.Vector3();

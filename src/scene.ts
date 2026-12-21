@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MEAN_DIAMETER_ARCSEC, type GeoMoonState } from './ephemeris';
-import { SUN_APPROACH_DEG, type LunarEclipseState, type SolarEclipseState } from './eclipse';
+import { SUN_APPROACH_DEG, UMBRAL_SHADE, type LunarEclipseState, type SolarEclipseState } from './eclipse';
 import { bodyVector, orientationQuaternion } from './orient';
 
 const VERT = `
@@ -31,6 +31,15 @@ void main() {
 }
 `;
 
+/** GLSL ES rejects integer literals in smoothstep and mix, so keep a decimal point. */
+function glslFloat(n: number): string {
+  return n.toFixed(4);
+}
+
+function glslVec3(c: readonly [number, number, number]): string {
+  return `vec3(${glslFloat(c[0])}, ${glslFloat(c[1])}, ${glslFloat(c[2])})`;
+}
+
 const FRAG = `
 varying vec2 vUv;
 varying vec3 vNormal;
@@ -51,26 +60,6 @@ uniform vec2 uShadow;
 uniform float uUmbra;
 uniform float uPenumbra;
 
-float discCover(float a, float b, float c) {
-  if (a <= 0.0 || b <= 0.0) return 0.0;
-  if (c >= a + b) return 0.0;
-  if (c <= abs(a - b)) return (a <= b) ? 1.0 : (b * b) / (a * a);
-  float x = (a * a - b * b + c * c) / (2.0 * c);
-  float y2 = a * a - x * x;
-  if (y2 <= 0.0) return (a <= b) ? 1.0 : (b * b) / (a * a);
-  float y = sqrt(max(y2, 0.0));
-  float lens1 = a * a * acos(clamp(x / a, -1.0, 1.0)) - x * y;
-  float lens2 = b * b * acos(clamp((c - x) / b, -1.0, 1.0)) - (c - x) * y;
-  return clamp((lens1 + lens2) / (3.14159265 * a * a), 0.0, 1.0);
-}
-
-float shadowCover(float d) {
-  float sunR = max(uPenumbra - uUmbra, 1e-4) * 0.5;
-  float earthR = max((uPenumbra + uUmbra) * 0.5, 1e-4);
-  float feather = 0.02;
-  return (discCover(sunR, earthR, d) + discCover(sunR, earthR, max(d - feather, 0.0)) + discCover(sunR, earthR, d + feather)) / 3.0;
-}
-
 void main() {
   vec3 albedo = texture2D(colorMap, vUv).rgb;
   float hE = texture2D(heightMap, vUv + vec2(uTexel.x, 0.0)).r;
@@ -81,33 +70,39 @@ void main() {
   vec3 sun = normalize(uSun);
   float mu = dot(N, sun);
   float day = smoothstep(0.0, 0.03, mu);
-  vec3 sunColor = vec3(1.08, 1.02, 0.94);
+  vec3 sunColor = ${glslVec3(UMBRAL_SHADE.sunColor)};
   vec3 lit = albedo * pow(max(mu, 0.0), 0.72) * sunColor * uGain * uSunLight;
   float earth = max(dot(N, normalize(uEarth)), 0.0);
   /* Barely-there navy. uEarthShine is how full Earth looks from the Moon. */
   vec3 night = albedo * earth * vec3(0.07, 0.085, 0.11) * uEarthShine;
   vec3 color = lit + night * (1.0 - day);
   if (uEclipse > 0.5) {
+    /* Same curve as umbralShade() in eclipse.ts. Keep the two together. */
     float d = length(vDisk - uShadow);
-    float cover = shadowCover(d);
-    /* Crisp umbra edge. Outside it the Moon stays sunlit, only gently dimmed by the penumbra. */
-    float inside = 1.0 - smoothstep(-0.01, 0.025, d - uUmbra);
-    float span = max(uPenumbra - uUmbra, 0.3);
-    float outT = clamp((d - uUmbra) / span, 0.0, 1.0);
-    float light = mix(0.78, 1.0, smoothstep(0.0, 0.4, outT));
-    vec3 warm = mix(vec3(1.18, 0.96, 0.72), sunColor, smoothstep(0.0, 0.55, outT));
-    vec3 sunLit = albedo * pow(max(mu, 0.0), 0.72) * warm * uGain * uSunLight * light * (1.0 - inside);
-    float umbraT = clamp((uUmbra - d) / max(uUmbra, 0.25), 0.0, 1.0);
-    vec3 bloodCol = mix(vec3(1.55, 0.62, 0.24), vec3(0.95, 0.2, 0.07), smoothstep(0.02, 0.92, umbraT));
+    float edge = d - uUmbra;
+    float halfFeather = ${glslFloat(UMBRAL_SHADE.featherRadii)} * 0.5;
+    float umbraW = 1.0 - smoothstep(-halfFeather, halfFeather, edge);
+    float sunW = 1.0 - umbraW;
+    float geoSpan = max(uPenumbra - uUmbra, ${glslFloat(UMBRAL_SHADE.minPenumbraSpan)});
+    float geo = clamp(max(edge, 0.0) / geoSpan, 0.0, 1.0);
+    float penT = clamp(edge / ${glslFloat(UMBRAL_SHADE.penumbraDuskRadii)}, 0.0, 1.0);
+    float dusk = (1.0 - smoothstep(0.0, 1.0, penT)) * (1.0 - smoothstep(${glslFloat(UMBRAL_SHADE.geoFadeLo)}, ${glslFloat(UMBRAL_SHADE.geoFadeHi)}, geo));
+    float sunScale = mix(1.0, ${glslFloat(UMBRAL_SHADE.duskFloor)}, dusk);
+    vec3 sunTint = mix(sunColor, ${glslVec3(UMBRAL_SHADE.duskColor)}, dusk * ${glslFloat(UMBRAL_SHADE.duskTint)});
+    vec3 sunLit = albedo * pow(max(mu, 0.0), 0.72) * sunTint * uGain * uSunLight * sunScale;
+    float depth = clamp((uUmbra - d) / max(uUmbra, ${glslFloat(UMBRAL_SHADE.minUmbra)}), 0.0, 1.0);
+    vec3 bloodCol = mix(${glslVec3(UMBRAL_SHADE.rimColor)}, ${glslVec3(UMBRAL_SHADE.coreColor)}, smoothstep(0.0, ${glslFloat(UMBRAL_SHADE.colorDepth)}, depth));
+    float bloodAmp = mix(${glslFloat(UMBRAL_SHADE.rimAmp)}, ${glslFloat(UMBRAL_SHADE.coreAmp)}, smoothstep(0.0, ${glslFloat(UMBRAL_SHADE.ampDepth)}, depth));
     float relief = 0.7 + 0.3 * pow(max(mu, 0.0), 0.55);
-    float bloodAmp = mix(0.82, 0.46, smoothstep(0.0, 1.0, umbraT));
-    vec3 blood = albedo * bloodCol * bloodAmp * relief * inside;
-    float direct = max(1.0 - cover, light * (1.0 - inside));
-    color = sunLit + blood + night * (1.0 - day) * direct;
+    vec3 blood = albedo * bloodCol * bloodAmp * relief;
+    float direct = mix(sunScale, ${glslFloat(UMBRAL_SHADE.umbraEarthshine)}, umbraW);
+    color = sunLit * sunW + blood * umbraW + night * (1.0 - day) * direct;
   }
   gl_FragColor = vec4(color, 1.0);
 }
 `;
+
+export const MOON_FRAGMENT_SHADER = FRAG;
 
 const SUN_VERT = `
 varying vec2 vLocal;
@@ -255,7 +250,7 @@ export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string
     uEarth: { value: new THREE.Vector3(0, 0, 1) },
     uTexel: { value: new THREE.Vector2(1, 1) },
     uBump: { value: 0 },
-    uGain: { value: 1.35 },
+    uGain: { value: UMBRAL_SHADE.sunGain },
     uEarthShine: { value: 1 },
     uSunLight: { value: 1 },
     uEclipse: { value: 0 },
