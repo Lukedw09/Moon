@@ -1,4 +1,5 @@
 import { leaderLine, popupCopy, type Box } from './callout';
+import type { EclipseListing } from './eclipse';
 import type { GeoMoonState, LocalMoon, Place, QuarterEvent } from './ephemeris';
 import {
   formatAge,
@@ -54,7 +55,7 @@ function boxOf(el: Element): Box {
   return { x: rect.left, y: rect.top, w: rect.width, h: rect.height };
 }
 
-export function createReadout(root: HTMLElement, placeLabel: () => string) {
+export function createReadout(root: HTMLElement, placeLabel: () => string, onJump?: (date: Date) => void) {
   const buttons = new Map<string, HTMLButtonElement>();
   for (const row of ROWS) {
     const wrap = document.createElement('div');
@@ -82,6 +83,30 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
   quarterBtn.dataset.id = 'next';
   quarterWrap.append(quarterK, quarterBtn);
   root.append(quarterWrap);
+
+  const liveWrap = document.createElement('div');
+  liveWrap.className = 'row eclipse-live';
+  liveWrap.hidden = true;
+  const liveK = document.createElement('div');
+  liveK.className = 'k';
+  liveK.textContent = 'Eclipse';
+  const liveBtn = document.createElement('button');
+  liveBtn.type = 'button';
+  liveBtn.className = 'v';
+  liveBtn.dataset.id = 'eclipse';
+  liveWrap.append(liveK, liveBtn);
+  root.prepend(liveWrap);
+
+  const eclipseWrap = document.createElement('div');
+  eclipseWrap.className = 'row eclipse-upcoming';
+  eclipseWrap.hidden = true;
+  const eclipseK = document.createElement('div');
+  eclipseK.className = 'k';
+  eclipseK.textContent = 'Eclipses';
+  const eclipseList = document.createElement('div');
+  eclipseList.className = 'eclipse-list';
+  eclipseWrap.append(eclipseK, eclipseList);
+  root.append(eclipseWrap);
 
   const dialog = document.getElementById('explain') as HTMLDialogElement;
   const kicker = document.getElementById('explain-kicker') as HTMLElement;
@@ -126,9 +151,39 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
     requestAnimationFrame(() => paintLeader());
   }
 
+  function jumpButton(title: string, when: Date, visibility: string): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'v eclipse-jump';
+    button.dataset.jump = String(when.getTime());
+    const name = document.createElement('span');
+    name.className = 'eclipse-name';
+    name.textContent = title;
+    const local = document.createElement('span');
+    local.className = 'local';
+    local.textContent = formatLocal(when);
+    const ut = document.createElement('span');
+    ut.className = 'ut';
+    ut.textContent = formatUTShort(when);
+    const where = document.createElement('span');
+    where.className = 'eclipse-where';
+    where.textContent = visibility;
+    const watch = document.createElement('span');
+    watch.className = 'watch';
+    watch.textContent = 'Watch peak';
+    button.append(name, local, ut, where, watch);
+    button.setAttribute('aria-label', `${title}. ${formatLocal(when)}, ${formatUTShort(when)}. ${visibility}. Scrub to the peak.`);
+    return button;
+  }
+
   root.addEventListener('click', (event) => {
     const target = (event.target as HTMLElement).closest('button');
     if (!target || !root.contains(target)) return;
+    if (target.dataset.jump) {
+      const ms = Number(target.dataset.jump);
+      if (Number.isFinite(ms)) onJump?.(new Date(ms));
+      return;
+    }
     const id = target.dataset.id;
     if (!id) return;
     const value = target.dataset.value ?? target.textContent ?? '';
@@ -163,7 +218,7 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
   }
 
   return {
-    update(geo: GeoMoonState, local: LocalMoon, quarters: QuarterEvent[], place: Place) {
+    update(geo: GeoMoonState, local: LocalMoon, quarters: QuarterEvent[], place: Place, eclipses: EclipseListing | null = null) {
       altLabelEl.textContent = `Altitude · ${place.label}`;
       for (const row of ROWS) {
         const button = buttons.get(row.id);
@@ -209,8 +264,27 @@ export function createReadout(root: HTMLElement, placeLabel: () => string) {
         'aria-label',
         `Upcoming phases. ${quarters.map((q) => `${q.name} ${formatLocal(q.time)}, ${formatUTShort(q.time)}`).join('. ')}. Explain`,
       );
+      liveWrap.hidden = !eclipses?.live;
+      liveWrap.classList.toggle('lunar', eclipses?.liveKind === 'lunar');
+      liveWrap.classList.toggle('solar', eclipses?.liveKind === 'solar');
+      if (eclipses?.live) {
+        liveBtn.textContent = eclipses.live;
+        remember(liveBtn, eclipses.live);
+        liveBtn.setAttribute('aria-label', `${eclipses.live}. Explain`);
+      }
+      eclipseList.replaceChildren();
+      if (eclipses) {
+        eclipseWrap.hidden = false;
+        eclipseList.append(
+          jumpButton(eclipses.lunarTitle, eclipses.lunarPeak, eclipses.lunarVisibility),
+          jumpButton(eclipses.solarTitle, eclipses.solarPeak, eclipses.solarVisibility),
+        );
+      } else {
+        eclipseWrap.hidden = true;
+      }
       if (dialog.open && openId) {
-        const value = openId === 'next' ? nextValue : (buttons.get(openId)?.dataset.value ?? quarterBtn.dataset.value ?? '');
+        const value =
+          openId === 'next' ? nextValue : openId === 'eclipse' ? (liveBtn.dataset.value ?? '') : (buttons.get(openId)?.dataset.value ?? '');
         const copy = popupCopy(openId, value, placeLabel());
         kicker.textContent = copy.subtitle;
         title.textContent = copy.title;
