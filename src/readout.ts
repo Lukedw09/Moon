@@ -7,6 +7,8 @@ import {
   formatAzimuth,
   formatDec,
   formatLatLon,
+  formatEclipseLocal,
+  formatEclipseUT,
   formatLocal,
   formatLocalClock,
   formatRA,
@@ -161,10 +163,10 @@ export function createReadout(root: HTMLElement, placeLabel: () => string, onJum
     name.textContent = title;
     const local = document.createElement('span');
     local.className = 'local';
-    local.textContent = formatLocal(when);
+    local.textContent = formatEclipseLocal(when);
     const ut = document.createElement('span');
     ut.className = 'ut';
-    ut.textContent = formatUTShort(when);
+    ut.textContent = formatEclipseUT(when);
     const where = document.createElement('span');
     where.className = 'eclipse-where';
     where.textContent = visibility;
@@ -172,7 +174,7 @@ export function createReadout(root: HTMLElement, placeLabel: () => string, onJum
     watch.className = 'watch';
     watch.textContent = 'Watch peak';
     button.append(name, local, ut, where, watch);
-    button.setAttribute('aria-label', `${title}. ${formatLocal(when)}, ${formatUTShort(when)}. ${visibility}. Scrub to the peak.`);
+    button.setAttribute('aria-label', `${title}. ${formatEclipseLocal(when)}, ${formatEclipseUT(when)}. ${visibility}. Scrub to the peak.`);
     return button;
   }
 

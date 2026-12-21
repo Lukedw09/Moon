@@ -72,7 +72,18 @@
 
       <footer id="controls">
         <div class="loc-row">
-          <span id="loc-label">Los Angeles</span>
+          <span class="loc-name">
+            <span id="loc-label">Los Angeles</span>
+            <button
+              id="loc-change"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="false"
+              aria-controls="loc-picker"
+            >
+              Change
+            </button>
+          </span>
           <button id="loc-btn" type="button">Use my location</button>
           <span id="loc-note">Location stays on this device.</span>
         </div>
@@ -112,6 +123,37 @@
       </footer>
     </div>
 
+    <div id="loc-picker" class="loc-picker" role="dialog" aria-labelledby="loc-picker-title" hidden>
+      <div class="loc-head">
+        <p id="loc-picker-title" class="kicker">Place</p>
+        <button id="loc-close" type="button">Close</button>
+      </div>
+      <label class="loc-field" for="loc-search">City</label>
+      <input
+        id="loc-search"
+        type="search"
+        placeholder="Tokyo, Mazatlán, London"
+        autocomplete="off"
+        spellcheck="false"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="false"
+        aria-controls="loc-results"
+      />
+      <ul id="loc-results" role="listbox" hidden></ul>
+      <p id="loc-search-status" class="loc-hint" role="status"></p>
+      <p class="loc-hint">Saved on this device. A city search sends the name to Open-Meteo.</p>
+      <div id="loc-presets" class="loc-presets" role="group" aria-label="Cities"></div>
+      <form id="loc-manual">
+        <p class="loc-field">Latitude and longitude</p>
+        <div class="loc-coord-row">
+          <input id="loc-lat" name="lat" inputmode="decimal" autocomplete="off" aria-label="Latitude" placeholder="34.05" />
+          <input id="loc-lon" name="lon" inputmode="decimal" autocomplete="off" aria-label="Longitude" placeholder="-118.24" />
+          <button type="submit">Use</button>
+        </div>
+        <p id="loc-manual-error" class="loc-hint" role="alert"></p>
+      </form>
+    </div>
     <dialog id="explain">
       <svg id="explain-leader" aria-hidden="true"></svg>
       <form method="dialog">

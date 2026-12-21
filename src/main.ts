@@ -7,6 +7,7 @@ import {
   nextLunarEclipse,
   nextSolarEclipse,
   solarEclipseAt,
+  solarEclipseUnderway,
   type EclipseListing,
   type LunarEclipseState,
   type SolarEclipseState,
@@ -27,6 +28,8 @@ import {
 } from './ephemeris';
 import { createFavicon, type FaviconEclipse } from './favicon';
 import { formatLocalClock, formatOffset } from './format';
+import { mountLocationPicker } from './location-picker';
+import { readStoredPlace, writeStoredPlace } from './place';
 import { advanceSimTime, playbackLabel, DEFAULT_PLAYBACK_RATE } from './playback';
 import { createLabels } from './labels';
 import { createOrbit, orbitTrackStale } from './orbit';
@@ -47,6 +50,8 @@ const liveFlag = document.querySelector('#live-flag') as HTMLElement;
 const offsetLabel = document.querySelector('#offset-label') as HTMLElement;
 const locLabel = document.querySelector('#loc-label') as HTMLElement;
 const locNote = document.querySelector('#loc-note') as HTMLElement;
+const locChange = document.querySelector('#loc-change') as HTMLButtonElement;
+const locPicker = document.querySelector('#loc-picker') as HTMLElement;
 const statusEl = document.querySelector('#status') as HTMLElement;
 const eclipseBadge = document.querySelector('#eclipse-badge') as HTMLElement;
 const distMoon = document.querySelector('#dist-moon') as HTMLCanvasElement;
@@ -234,7 +239,7 @@ function refresh(now = performance.now(), forceText = false): void {
   if (!orbitData) return;
   orbit.set(orbitData, geo, place);
   dial.sync(geo);
-  labels.update(geo);
+  labels.update(geo, { conceal: solar ? solarEclipseUnderway(solar.kind) : false });
   const t = Math.min(1, Math.max(0, geo.distanceEarths / MAX_EARTHS));
   distMoon.style.left = `${t * 100}%`;
   paintPhase(distCtx, distMoon.width, distMoon.height, geo.phaseAngleDeg, geo.waxing);
@@ -267,33 +272,54 @@ function refresh(now = performance.now(), forceText = false): void {
   dirty = true;
 }
 
+function adoptPlace(next: Place, note: string): void {
+  place = {
+    latitude: next.latitude,
+    longitude: next.longitude,
+    heightMeters: next.heightMeters,
+    label: next.label,
+  };
+  writeStoredPlace(localStorage, place);
+  locLabel.textContent = place.label;
+  locNote.textContent = note;
+  slowKey = '';
+  refresh(performance.now(), true);
+}
+
 function requestLocation(announce: boolean): void {
   if (!navigator.geolocation) {
-    place = LOS_ANGELES;
-    if (announce) locNote.textContent = 'Location is unavailable, so the sky view uses Los Angeles.';
-    refresh();
+    if (announce) locNote.textContent = 'Location is unavailable, so this place stays on the device.';
+    else {
+      place = LOS_ANGELES;
+      locLabel.textContent = place.label;
+      locNote.textContent = 'Location stays on this device.';
+    }
+    refresh(performance.now(), true);
     return;
   }
   if (announce) locNote.textContent = 'Asking for location…';
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       const height = Number.isFinite(pos.coords.altitude ?? NaN) ? (pos.coords.altitude as number) : 0;
-      place = {
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        heightMeters: Math.max(-500, Math.min(9000, height)),
-        label: 'Your location',
-      };
-      locNote.textContent = 'Using your location. It stays on this device.';
-      slowKey = '';
-      refresh();
+      adoptPlace(
+        {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          heightMeters: Math.max(-500, Math.min(9000, height)),
+          label: 'Your location',
+        },
+        'Using your location. It stays on this device.',
+      );
     },
     () => {
-      place = LOS_ANGELES;
-      locNote.textContent = announce
-        ? 'Location was denied, so the sky view uses Los Angeles.'
-        : 'Location stays on this device.';
-      refresh();
+      if (!announce) {
+        place = LOS_ANGELES;
+        locLabel.textContent = place.label;
+        locNote.textContent = 'Location stays on this device.';
+      } else {
+        locNote.textContent = 'Location was denied, so this place stays on the device.';
+      }
+      refresh(performance.now(), true);
     },
     { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 },
   );
@@ -356,6 +382,12 @@ for (const btn of speedButtons) {
   });
 }
 document.querySelector('#loc-btn')!.addEventListener('click', () => requestLocation(true));
+mountLocationPicker({
+  picker: locPicker,
+  toggle: locChange,
+  current: () => place,
+  onPlace: (next) => adoptPlace(next, 'Saved on this device.'),
+});
 
 const tabs = document.querySelectorAll<HTMLButtonElement>('#tabs button');
 tabs.forEach((btn) => {
@@ -419,7 +451,15 @@ ro.observe(document.querySelector('#dial')!);
 scene.resize();
 dial.resize();
 dockControls();
-requestLocation(false);
+const remembered = readStoredPlace(localStorage);
+if (remembered) {
+  place = remembered;
+  locLabel.textContent = place.label;
+  locNote.textContent =
+    place.label === 'Your location' ? 'Using your location. It stays on this device.' : 'Saved on this device.';
+} else {
+  requestLocation(false);
+}
 refresh(performance.now(), true);
 
 let lastLive = 0;

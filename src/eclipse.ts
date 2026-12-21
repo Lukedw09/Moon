@@ -273,6 +273,11 @@ export function lunarKindFromMagnitudes(umbral: number, penumbral: number): Luna
  * Totality only when the Moon's disk actually covers the Sun.
  * A smaller Moon centered on the Sun is annular, never total.
  */
+/** True only while this observer's solar eclipse is in progress. A lunar eclipse is not. */
+export function solarEclipseUnderway(kind: SolarKind): boolean {
+  return kind !== 'none';
+}
+
 export function solarCoverageKind(separation: number, moonRadius: number, sunRadius: number): SolarKind {
   if (!(moonRadius > 0) || !(sunRadius > 0)) return 'none';
   if (separation >= moonRadius + sunRadius) return 'none';

@@ -281,4 +281,44 @@ describe('collision dwell', () => {
     expect(stepped.labels.find((label) => label.id === 'Small')!.opacity).toBe(0);
     expect(stepped.labels.find((label) => label.id === 'Apollo 11')!.opacity).toBeGreaterThan(0.9);
   });
+
+  it('hides landings and surface names for a solar eclipse, then restores them', () => {
+    const apollo: DiscSample = {
+      id: 'Apollo 11',
+      kind: 'landing',
+      x: 50,
+      y: 50,
+      facing: 0.9,
+      elev: -20,
+      w: 64,
+      h: 14,
+      priority: 1100,
+    };
+    const change: DiscSample = {
+      id: "Chang'e 3",
+      kind: 'landing',
+      x: 170,
+      y: 90,
+      facing: 0.9,
+      elev: 10,
+      w: 70,
+      h: 14,
+      priority: 1074,
+    };
+    const copernicus = crater('Copernicus', 93);
+    const shown = stepFeatureLabels([apollo, change, copernicus], null, bounds, null);
+    expect(shown.labels.find((label) => label.id === 'Apollo 11')!.opacity).toBeGreaterThan(0.9);
+    expect(shown.labels.find((label) => label.id === "Chang'e 3")!.opacity).toBeGreaterThan(0.9);
+    expect(shown.labels.find((label) => label.id === 'Copernicus')!.opacity).toBeGreaterThan(0.9);
+
+    const hidden = stepFeatureLabels([apollo, change, copernicus], shown.state, bounds, 1000, { conceal: true });
+    expect(hidden.labels.every((label) => label.opacity === 0 && label.text === false)).toBe(true);
+    expect(hidden.state.get('Apollo 11')!.opacity).toBeGreaterThan(0.9);
+    expect(hidden.state.get('Copernicus')!.opacity).toBeGreaterThan(0.9);
+
+    const restored = stepFeatureLabels([apollo, change, copernicus], hidden.state, bounds, 1000);
+    expect(restored.labels.find((label) => label.id === 'Apollo 11')!.opacity).toBeGreaterThan(0.9);
+    expect(restored.labels.find((label) => label.id === "Chang'e 3")!.opacity).toBeGreaterThan(0.9);
+    expect(restored.labels.find((label) => label.id === 'Copernicus')!.opacity).toBeGreaterThan(0.9);
+  });
 });
