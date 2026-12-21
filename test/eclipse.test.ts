@@ -11,6 +11,7 @@ import {
   skyScreenOffset,
   solarCoverageKind,
   solarEclipseAt,
+  solarEclipseUnderway,
   solarStatusLine,
 } from '../src/eclipse';
 
@@ -33,6 +34,13 @@ function angleDelta(a: number, b: number): number {
 }
 
 describe('eclipse geometry', () => {
+  it('hides surface markers only while a solar eclipse is underway', () => {
+    expect(solarEclipseUnderway('partial')).toBe(true);
+    expect(solarEclipseUnderway('annular')).toBe(true);
+    expect(solarEclipseUnderway('total')).toBe(true);
+    expect(solarEclipseUnderway('none')).toBe(false);
+  });
+
   it('keeps the screen frame celestial: north up, east to the left', () => {
     const origin = { x: 1, y: 0, z: 0 };
     const east = skyScreenOffset(origin, { x: 1, y: 0.02, z: 0 }, 0.02);

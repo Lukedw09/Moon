@@ -3,11 +3,18 @@ export interface Explanation {
   body: string;
 }
 
+function observerPhrase(placeLabel: string): string {
+  if (placeLabel === 'Los Angeles') {
+    return 'Los Angeles, the stand-in used until this browser shares a location';
+  }
+  if (placeLabel === 'Your location') {
+    return 'your location, which stays on this device and is never sent anywhere';
+  }
+  return `${placeLabel}, which stays on this device`;
+}
+
 export function explanation(id: string, placeLabel: string): Explanation {
-  const where =
-    placeLabel === 'Los Angeles'
-      ? 'Los Angeles, the stand-in used until this browser shares a location'
-      : 'your location, which stays on this device and is never sent anywhere';
+  const where = observerPhrase(placeLabel);
   const texts: Record<string, Explanation> = {
     time: {
       title: 'Time',

@@ -242,12 +242,16 @@ function resolveFeature(
  * frame. A collision dropout stays out for `DISC_DWELL_MS` of Moon time, and
  * a name that just got in cannot be collision-dropped before that either.
  * A large time jump snaps instead of gliding across the gap.
+ * `conceal` hides every name and landing dot for this frame, which is how a
+ * solar eclipse keeps the silhouette clear. The remembered opacity stays, so
+ * the same names return on the next frame. A lunar eclipse does not conceal.
  */
 export function stepFeatureLabels(
   samples: DiscSample[],
   prev: Map<string, DiscSticky> | null,
   bounds: { w: number; h: number },
   dtMs: number | null,
+  options?: { conceal?: boolean },
 ): { labels: DiscLabelFrame[]; state: Map<string, DiscSticky> } {
   const reset = prev == null || dtMs == null || Math.abs(dtMs) > DISC_RESET_MS;
   const dt = reset || dtMs == null ? 0 : Math.abs(dtMs);
@@ -371,6 +375,7 @@ export function stepFeatureLabels(
     const nx = moved.x;
     const ny = moved.y;
     const text = sample.kind === 'landing' ? pick.text : opacity > 0.02 && pick.text;
+    const shown = options?.conceal ? 0 : opacity;
     state.set(sample.id, {
       opacity,
       nx,
@@ -382,7 +387,15 @@ export function stepFeatureLabels(
       reentry: sample.kind === 'landing' ? false : row.reentry,
       clearMs: sample.kind === 'landing' ? 0 : row.clearMs,
     });
-    labels.push({ id: sample.id, kind: sample.kind, opacity, nx, ny, elev: sample.elev, text });
+    labels.push({
+      id: sample.id,
+      kind: sample.kind,
+      opacity: shown,
+      nx,
+      ny,
+      elev: sample.elev,
+      text: options?.conceal ? false : text,
+    });
   }
   return { labels, state };
 }
@@ -393,6 +406,7 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
   let last: GeoMoonState | null = null;
   let sticky: Map<string, DiscSticky> | null = null;
   let stickyMs: number | null = null;
+  let conceal = false;
 
   function element(f: Feature): HTMLElement {
     let el = pool.get(f.name);
@@ -411,7 +425,9 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
     return el;
   }
 
-  function layout(geo = last): void {
+  function layout(geo: GeoMoonState | null = last, options?: { conceal?: boolean }): void {
+    if (options && typeof options.conceal === 'boolean') conceal = options.conceal;
+    layer.classList.toggle('solar-clear', conceal);
     if (!geo) return;
     last = geo;
     const width = layer.clientWidth;
@@ -450,7 +466,7 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
     });
     const now = geo.date.getTime();
     const dt = stickyMs == null ? null : now - stickyMs;
-    const stepped = stepFeatureLabels(samples, sticky, { w: width, h: height }, dt);
+    const stepped = stepFeatureLabels(samples, sticky, { w: width, h: height }, dt, { conceal });
     sticky = stepped.state;
     stickyMs = now;
     const byId = new Map(stepped.labels.map((label) => [label.id, label]));
@@ -469,5 +485,10 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
     }
   }
 
-  return { update: layout, layout: () => layout() };
+  return {
+    update(geo: GeoMoonState, options?: { conceal?: boolean }) {
+      layout(geo, options);
+    },
+    layout: () => layout(),
+  };
 }

@@ -54,6 +54,27 @@ export function formatUTShort(date: Date): string {
   return `${d} ${mon}  ${hh}:${mm} UT`;
 }
 
+/** Eclipse local time. The year is always present: `26 Jan 2028 09:15 EST`. */
+export function formatEclipseLocal(date: Date): string {
+  const d = date.getDate();
+  const mon = MONTHS[date.getMonth()];
+  const y = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const zone = timeZoneAbbrev(date);
+  return `${d} ${mon} ${y} ${hh}:${mm}${zone ? ` ${zone}` : ''}`;
+}
+
+/** Eclipse Universal Time. The year is always present: `26 Jan 2028 14:15 UT`. */
+export function formatEclipseUT(date: Date): string {
+  const d = date.getUTCDate();
+  const mon = MONTHS[date.getUTCMonth()];
+  const y = date.getUTCFullYear();
+  const hh = String(date.getUTCHours()).padStart(2, '0');
+  const mm = String(date.getUTCMinutes()).padStart(2, '0');
+  return `${d} ${mon} ${y} ${hh}:${mm} UT`;
+}
+
 export function formatLocal(date: Date): string {
   const d = date.getDate();
   const mon = MONTHS[date.getMonth()];
