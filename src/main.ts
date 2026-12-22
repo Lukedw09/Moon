@@ -36,10 +36,12 @@ import { createOrbit, orbitTrackStale } from './orbit';
 import { paintPhase } from './phase-disk';
 import { createReadout } from './readout';
 import { createScene } from './scene';
+import { createSunSky, moonDiskFromCanvas } from './sun-sky';
 
 mountNav({ page: 'phase', root: './' });
 
 const canvas = document.querySelector('#moon') as HTMLCanvasElement;
+const skyCanvas = document.querySelector('#sky') as HTMLCanvasElement;
 const labelLayer = document.querySelector('#labels') as HTMLElement;
 const orbitCanvas = document.querySelector('#orbit-canvas') as HTMLCanvasElement;
 const dialGl = document.querySelector('#dial-gl') as HTMLCanvasElement;
@@ -137,11 +139,13 @@ if (queryTime) {
 }
 
 let dirty = true;
+let lastSolar: SolarEclipseState | null = null;
 const scene = createScene(canvas, (level) => {
   document.body.dataset.texture = level;
   statusEl.hidden = true;
   dirty = true;
 });
+const sky = createSunSky(skyCanvas);
 const labels = createLabels(labelLayer, (lat, lon) => scene.project(lat, lon));
 const orbit = createOrbit(orbitCanvas);
 const dial = createDial(dialGl, dial2d, scene.mesh());
@@ -205,6 +209,8 @@ function refresh(now = performance.now(), forceText = false): void {
   }
   favicon.sync(geo.phaseAngleDeg, geo.waxing, lunar && solar ? faviconEclipse(lunar, solar) : { mode: 'none', depth: 0 });
   scene.update(geo, lunar && solar ? { lunar, solar } : undefined);
+  lastSolar = solar;
+  sky.update(lastSolar, moonDiskFromCanvas(canvas, scene.diskRadius()));
   const wantText = forceText || !playing || now - lastTick >= TEXT_MS;
   if (wantText) {
     const key = `${place.label}:${place.latitude.toFixed(3)}:${place.longitude.toFixed(3)}:${Math.round(date.getTime() / 60000)}`;
@@ -400,6 +406,7 @@ tabs.forEach((btn) => {
     tabs.forEach((other) => other.setAttribute('aria-selected', String(other === btn)));
     requestAnimationFrame(() => {
       scene.resize();
+      sky.resize();
       dial.resize();
       orbit.redraw();
       labels.layout();
@@ -431,13 +438,25 @@ function dockControls(): void {
   controlsEl.style.setProperty('--dock-top', `${Math.max(margin, Math.round(anchor))}px`);
 }
 
-window.addEventListener('scroll', dockControls, { passive: true });
-window.addEventListener('resize', dockControls);
+window.addEventListener(
+  'scroll',
+  () => {
+    dockControls();
+    dirty = true;
+  },
+  { passive: true },
+);
+window.addEventListener('resize', () => {
+  dockControls();
+  sky.resize();
+  dirty = true;
+});
 phoneDockQuery.addEventListener('change', dockControls);
 narrowBarQuery.addEventListener('change', dockControls);
 
 const ro = new ResizeObserver(() => {
   scene.resize();
+  sky.resize();
   dial.resize();
   orbit.redraw();
   labels.layout();
@@ -449,6 +468,7 @@ ro.observe(document.querySelector('#orbit')!);
 ro.observe(document.querySelector('#dial')!);
 
 scene.resize();
+sky.resize();
 dial.resize();
 dockControls();
 const remembered = readStoredPlace(localStorage);
@@ -479,6 +499,8 @@ function frame(now: number): void {
   lastRaf = now;
   if (!dirty) return;
   scene.render();
+  sky.update(lastSolar, moonDiskFromCanvas(canvas, scene.diskRadius()));
+  sky.render();
   if (dial.visible()) dial.render();
   dirty = false;
 }
