@@ -37,6 +37,15 @@ import { paintPhase } from './phase-disk';
 import { createReadout } from './readout';
 import { createScene } from './scene';
 import { createSunSky, moonDiskFromCanvas } from './sun-sky';
+import {
+  observerParallacticAngleDeg,
+  orientScreenOffset,
+  readStoredView,
+  viewOrientation,
+  writeStoredView,
+  type ViewPreset,
+} from './view';
+import { mountViewMenu } from './view-menu';
 
 mountNav({ page: 'phase', root: './' });
 
@@ -54,6 +63,9 @@ const locLabel = document.querySelector('#loc-label') as HTMLElement;
 const locNote = document.querySelector('#loc-note') as HTMLElement;
 const locChange = document.querySelector('#loc-change') as HTMLButtonElement;
 const locPicker = document.querySelector('#loc-picker') as HTMLElement;
+const viewBtn = document.querySelector('#view-btn') as HTMLButtonElement;
+const viewValue = document.querySelector('#view-value') as HTMLElement;
+const viewMenu = document.querySelector('#view-menu') as HTMLElement;
 const statusEl = document.querySelector('#status') as HTMLElement;
 const eclipseBadge = document.querySelector('#eclipse-badge') as HTMLElement;
 const distMoon = document.querySelector('#dist-moon') as HTMLCanvasElement;
@@ -77,6 +89,7 @@ const reverseBtn = document.querySelector('#reverse') as HTMLButtonElement;
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-rate]')];
 
 let place: Place = LOS_ANGELES;
+let viewPreset: ViewPreset = readStoredView(localStorage);
 let live = true;
 let pinned: Date | null = null;
 let playing = false;
@@ -189,6 +202,27 @@ let local: LocalMoon | null = null;
 let quarters: QuarterEvent[] = [];
 let nextLunar: UpcomingLunarEclipse | null = null;
 let nextSolar: UpcomingSolarEclipse | null = null;
+let viewUpPaDeg = 0;
+let viewMirror = false;
+
+function applyView(date: Date): void {
+  let parallactic = 0;
+  try {
+    parallactic = observerParallacticAngleDeg(date, place);
+  } catch (err) {
+    console.error(err);
+  }
+  const orientation = viewOrientation(viewPreset, parallactic);
+  viewUpPaDeg = orientation.upPaDeg;
+  viewMirror = orientation.mirror;
+  scene.setView(viewUpPaDeg, viewMirror);
+}
+
+function orientedSolar(solar: SolarEclipseState | null): SolarEclipseState | null {
+  if (!solar) return null;
+  const offset = orientScreenOffset(solar.sunX, solar.sunY, viewUpPaDeg, viewMirror);
+  return { ...solar, sunX: offset.x, sunY: offset.y };
+}
 
 function refresh(now = performance.now(), forceText = false): void {
   const date = currentDate();
@@ -208,9 +242,10 @@ function refresh(now = performance.now(), forceText = false): void {
     console.error(err);
   }
   favicon.sync(geo.phaseAngleDeg, geo.waxing, lunar && solar ? faviconEclipse(lunar, solar) : { mode: 'none', depth: 0 });
+  applyView(date);
   scene.update(geo, lunar && solar ? { lunar, solar } : undefined);
   lastSolar = solar;
-  sky.update(lastSolar, moonDiskFromCanvas(canvas, scene.diskRadius()));
+  sky.update(orientedSolar(lastSolar), moonDiskFromCanvas(canvas, scene.diskRadius()));
   const wantText = forceText || !playing || now - lastTick >= TEXT_MS;
   if (wantText) {
     const key = `${place.label}:${place.latitude.toFixed(3)}:${place.longitude.toFixed(3)}:${Math.round(date.getTime() / 60000)}`;
@@ -394,6 +429,20 @@ mountLocationPicker({
   current: () => place,
   onPlace: (next) => adoptPlace(next, 'Saved on this device.'),
 });
+const viewUi = mountViewMenu({
+  button: viewBtn,
+  value: viewValue,
+  menu: viewMenu,
+  current: () => viewPreset,
+  onPick: (preset) => {
+    viewPreset = preset;
+    writeStoredView(localStorage, viewPreset);
+    labels.reset();
+    viewUi.sync();
+    refresh(performance.now(), true);
+  },
+});
+viewUi.sync();
 
 const tabs = document.querySelectorAll<HTMLButtonElement>('#tabs button');
 tabs.forEach((btn) => {
@@ -422,10 +471,20 @@ dialog.addEventListener('click', (event) => {
 });
 
 const controlsEl = document.querySelector('#controls') as HTMLElement;
+const locRow = document.querySelector('.loc-row') as HTMLElement;
 const phoneDockQuery = window.matchMedia('(max-width: 860px)');
 const narrowBarQuery = window.matchMedia('(max-width: 429px)');
 
+function placeViewButton(): void {
+  if (phoneDockQuery.matches) {
+    if (viewBtn.parentElement !== controlsEl) controlsEl.prepend(viewBtn);
+    return;
+  }
+  if (viewBtn.parentElement !== locRow) locRow.append(viewBtn);
+}
+
 function dockControls(): void {
+  placeViewButton();
   const sideColumn = phoneDockQuery.matches && !(narrowBarQuery.matches && document.body.dataset.panel !== 'readout');
   if (!sideColumn) {
     controlsEl.classList.remove('dock');
@@ -499,7 +558,7 @@ function frame(now: number): void {
   lastRaf = now;
   if (!dirty) return;
   scene.render();
-  sky.update(lastSolar, moonDiskFromCanvas(canvas, scene.diskRadius()));
+  sky.update(orientedSolar(lastSolar), moonDiskFromCanvas(canvas, scene.diskRadius()));
   sky.render();
   if (dial.visible()) dial.render();
   dirty = false;

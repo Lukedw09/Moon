@@ -178,6 +178,8 @@ export interface EclipseVisual {
 
 export interface MoonScene {
   update(geo: GeoMoonState, eclipse?: EclipseVisual): void;
+  /** Roll the camera so `upPaDeg` (north toward east) is screen-up. Mirror flips the canvas. */
+  setView(upPaDeg: number, mirror: boolean): void;
   resize(): void;
   render(): void;
   project(lat: number, lon: number): Projected | null;
@@ -230,13 +232,29 @@ export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string
   const sunTmp = new THREE.Vector3();
   const proj = new THREE.Vector3();
   const projOut = new THREE.Vector3();
+  let viewUpPaDeg = 0;
+  let viewMirror = false;
+
+  function applyCameraUp(): void {
+    const rad = THREE.MathUtils.degToRad(viewUpPaDeg);
+    // North-up: +Y is celestial north, −X is celestial east.
+    camera.up.set(-Math.sin(rad), Math.cos(rad), 0);
+  }
 
   function fitCamera(): void {
     const fill = 0.9;
     const half = THREE.MathUtils.degToRad(camera.fov / 2) * fill;
     camera.position.set(0, 0, 1 / Math.tan(half));
+    applyCameraUp();
     camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
+  }
+
+  function setView(upPaDeg: number, mirror: boolean): void {
+    viewUpPaDeg = upPaDeg;
+    viewMirror = mirror;
+    canvas.classList.toggle('mirror', mirror);
+    fitCamera();
   }
 
   function diskRadius(): number {
@@ -293,8 +311,11 @@ export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string
     proj.multiplyScalar(moon.scale.x);
     camera.updateMatrixWorld();
     projOut.copy(proj).project(camera);
+    const width = canvas.clientWidth;
+    let x = (projOut.x * 0.5 + 0.5) * width;
+    if (viewMirror) x = width - x;
     return {
-      x: (projOut.x * 0.5 + 0.5) * canvas.clientWidth,
+      x,
       y: (-projOut.y * 0.5 + 0.5) * canvas.clientHeight,
       facing,
     };
@@ -337,6 +358,7 @@ export function createScene(canvas: HTMLCanvasElement, onTexture: (level: string
   fitCamera();
   return {
     update,
+    setView,
     resize,
     render: () => renderer.render(scene, camera),
     project,

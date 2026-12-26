@@ -490,5 +490,9 @@ export function createLabels(layer: HTMLElement, project: (lat: number, lon: num
       layout(geo, options);
     },
     layout: () => layout(),
+    reset() {
+      sticky = null;
+      stickyMs = null;
+    },
   };
 }
