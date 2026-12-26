@@ -22,8 +22,10 @@ export function mountViewMenu(options: {
 
   function sync(): void {
     const info = viewPresetInfo(options.current());
-    options.button.textContent = info.pill;
-    options.button.setAttribute('aria-label', `View orientation: ${info.pill}`);
+    const description = `View orientation: ${info.label}`;
+    options.button.textContent = 'View';
+    options.button.setAttribute('aria-label', description);
+    options.button.setAttribute('title', description);
     for (const item of options.menu.querySelectorAll<HTMLButtonElement>('[data-view]')) {
       item.setAttribute('aria-selected', String(item.dataset.view === info.id));
     }

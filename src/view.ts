@@ -9,11 +9,11 @@ export type ViewPreset = 'sky' | 'north' | 'sct180' | 'mirror';
 export const VIEW_STORAGE_KEY = 'moonwatch.view';
 export const DEFAULT_VIEW: ViewPreset = 'sky';
 
-export const VIEW_PRESETS: ReadonlyArray<{ id: ViewPreset; pill: string; label: string }> = [
-  { id: 'sky', pill: 'Sky', label: 'Sky (Zenith up)' },
-  { id: 'north', pill: 'North', label: 'Celestial North Up' },
-  { id: 'sct180', pill: '180°', label: 'SCT camera (180°)' },
-  { id: 'mirror', pill: 'Mirror', label: 'SCT + diagonal (mirror)' },
+export const VIEW_PRESETS: ReadonlyArray<{ id: ViewPreset; label: string }> = [
+  { id: 'sky', label: 'Sky (Zenith up)' },
+  { id: 'north', label: 'Celestial North Up' },
+  { id: 'sct180', label: 'SCT camera (180°)' },
+  { id: 'mirror', label: 'SCT + diagonal (mirror)' },
 ];
 
 export interface ViewOrientation {
@@ -26,7 +26,7 @@ export function isViewPreset(value: unknown): value is ViewPreset {
   return value === 'sky' || value === 'north' || value === 'sct180' || value === 'mirror';
 }
 
-export function viewPresetInfo(preset: ViewPreset): { id: ViewPreset; pill: string; label: string } {
+export function viewPresetInfo(preset: ViewPreset): { id: ViewPreset; label: string } {
   return VIEW_PRESETS.find((item) => item.id === preset) ?? VIEW_PRESETS[0];
 }
 
