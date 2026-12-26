@@ -117,6 +117,7 @@ button:focus-visible, input:focus-visible, a:focus-visible {
 }
 #moon, #labels { position: absolute; inset: 0; }
 #moon { width: 100%; height: 100%; display: block; }
+#moon.mirror { transform: scaleX(-1); }
 #labels { overflow: hidden; }
 #labels.solar-clear .label {
   opacity: 0 !important;
@@ -371,6 +372,58 @@ button:focus-visible, input:focus-visible, a:focus-visible {
   flex-wrap: wrap;
 }
 .loc-row { margin-bottom: 6px; font-size: 12px; color: #c8c8c8; }
+#view-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent;
+  border: 1px solid var(--teal-edge);
+  border-radius: 999px;
+  min-height: 24px;
+  padding: 0 8px;
+  color: var(--teal);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#view-btn[aria-expanded="true"] {
+  background: var(--teal);
+  color: #041018;
+  border-color: var(--teal);
+}
+#view-btn:hover { border-color: var(--teal); }
+.view-kicker { color: inherit; opacity: 0.78; font-weight: 650; }
+#view-value { color: inherit; }
+.view-menu {
+  position: fixed;
+  z-index: 30;
+  width: min(220px, calc(100vw - 16px));
+  margin: 0;
+  padding: 6px;
+  background: var(--navy);
+  color: var(--ink);
+  border: 1px solid var(--teal-edge);
+  border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+.view-menu[hidden] { display: none; }
+.view-menu button {
+  display: block;
+  width: 100%;
+  margin: 0;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+.view-menu button[aria-selected="true"],
+.view-menu button:hover { background: rgba(84, 156, 168, 0.22); }
+.view-menu button[aria-selected="true"] { font-weight: 700; }
 .loc-name {
   display: inline-flex;
   align-items: baseline;
@@ -826,6 +879,7 @@ dialog button {
     overflow: visible;
     max-height: none;
   }
+  #view-btn { order: 0; }
   .time-row { order: 1; }
   .play-row { order: 2; }
   .time-meta { order: 3; }
@@ -855,6 +909,7 @@ dialog button {
     white-space: nowrap;
   }
   #loc-btn,
+  #view-btn,
   .time-row button,
   #now,
   .play-row > button,
@@ -868,6 +923,12 @@ dialog button {
     font-size: 12px;
   }
   #loc-btn { font-size: 11px; }
+  #view-btn {
+    margin-left: 0;
+    justify-content: center;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+  }
   .time-row {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -982,6 +1043,7 @@ dialog button {
     align-items: center;
   }
   body:not([data-panel="readout"]) #loc-btn,
+  body:not([data-panel="readout"]) #view-btn,
   body:not([data-panel="readout"]) .time-row button,
   body:not([data-panel="readout"]) .play-row > button,
   body:not([data-panel="readout"]) .speeds button {

@@ -14,6 +14,7 @@ The calculation runs in your browser. Your location stays on this device. Times 
 - Crater, maria, and landing-site labels
 - Time scrubbing and playback
 - Altitude, azimuth, moonrise, moonset, and transit
+- A View menu for Sky (zenith up), North up, SCT camera, and a mirrored diagonal
 - A menu to switch between MoonWatch and the Lunar Soil Explorer
 - Lunar Soil Explorer: a globe that becomes a flat map up close, with rock, iron, titanium, elevation, slope, ice chance, the day–night line, and landing sites
 
