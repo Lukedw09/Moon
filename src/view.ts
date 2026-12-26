@@ -11,7 +11,7 @@ export const DEFAULT_VIEW: ViewPreset = 'sky';
 
 export const VIEW_PRESETS: ReadonlyArray<{ id: ViewPreset; pill: string; label: string }> = [
   { id: 'sky', pill: 'Sky', label: 'Sky (Zenith up)' },
-  { id: 'north', pill: 'North', label: 'North up' },
+  { id: 'north', pill: 'North', label: 'Celestial North Up' },
   { id: 'sct180', pill: '180°', label: 'SCT camera (180°)' },
   { id: 'mirror', pill: 'Mirror', label: 'SCT + diagonal (mirror)' },
 ];
