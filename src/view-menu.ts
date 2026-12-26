@@ -2,7 +2,6 @@ import { VIEW_PRESETS, viewPresetInfo, type ViewPreset } from './view';
 
 export function mountViewMenu(options: {
   button: HTMLButtonElement;
-  value: HTMLElement;
   menu: HTMLElement;
   current: () => ViewPreset;
   onPick: (preset: ViewPreset) => void;
@@ -23,33 +22,17 @@ export function mountViewMenu(options: {
 
   function sync(): void {
     const info = viewPresetInfo(options.current());
-    options.value.textContent = info.pill;
-    options.button.setAttribute('aria-label', `View: ${info.label}`);
+    options.button.textContent = info.pill;
+    options.button.setAttribute('aria-label', `View orientation: ${info.pill}`);
     for (const item of options.menu.querySelectorAll<HTMLButtonElement>('[data-view]')) {
       item.setAttribute('aria-selected', String(item.dataset.view === info.id));
     }
-  }
-
-  function position(): void {
-    const anchor = options.button.getBoundingClientRect();
-    const margin = 8;
-    const width = Math.min(220, window.innerWidth - margin * 2);
-    options.menu.style.width = `${width}px`;
-    const height = options.menu.offsetHeight;
-    let left = anchor.right - width;
-    left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
-    let top = anchor.top - height - 6;
-    if (top < margin) top = anchor.bottom + 6;
-    top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
-    options.menu.style.left = `${Math.round(left)}px`;
-    options.menu.style.top = `${Math.round(top)}px`;
   }
 
   function open(): void {
     sync();
     options.menu.hidden = false;
     options.button.setAttribute('aria-expanded', 'true');
-    position();
     const selected = options.menu.querySelector<HTMLButtonElement>('[aria-selected="true"]');
     (selected ?? options.menu.querySelector('button'))?.focus();
   }
@@ -89,16 +72,6 @@ export function mountViewMenu(options: {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && !options.menu.hidden) close(true);
   });
-  window.addEventListener('resize', () => {
-    if (!options.menu.hidden) position();
-  });
-  window.addEventListener(
-    'scroll',
-    () => {
-      if (!options.menu.hidden) position();
-    },
-    true,
-  );
 
   sync();
   return { sync };

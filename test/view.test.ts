@@ -136,6 +136,12 @@ describe('view presets', () => {
     expect(DEFAULT_VIEW).toBe('sky');
     expect(VIEW_PRESETS.map((item) => item.id)).toEqual(['sky', 'north', 'sct180', 'mirror']);
     expect(VIEW_PRESETS.map((item) => item.pill)).toEqual(['Sky', 'North', '180°', 'Mirror']);
+    expect(VIEW_PRESETS.map((item) => item.label)).toEqual([
+      'Sky (Zenith up)',
+      'Celestial North Up',
+      'SCT camera (180°)',
+      'SCT + diagonal (mirror)',
+    ]);
   });
 
   it('maps each preset onto a zenith-relative roll, with a mirror only for the diagonal', () => {

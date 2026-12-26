@@ -88,17 +88,6 @@
           </span>
           <button id="loc-btn" type="button">Use my location</button>
           <span id="loc-note">Location stays on this device.</span>
-          <button
-            id="view-btn"
-            type="button"
-            aria-haspopup="listbox"
-            aria-expanded="false"
-            aria-controls="view-menu"
-            aria-label="View: Sky (Zenith up)"
-          >
-            <span class="view-kicker">View</span>
-            <span id="view-value">Sky</span>
-          </button>
         </div>
         <div class="time-row">
           <button id="day-back" type="button" aria-label="Back one day">−1d</button>
@@ -132,11 +121,23 @@
           <span id="live-flag" class="on">Live</span>
           <span id="eclipse-badge" hidden></span>
           <span id="offset-label">now</span>
+          <div class="view-wrap">
+            <button
+              id="view-btn"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="view-menu"
+              aria-label="View orientation: Sky"
+            >
+              Sky
+            </button>
+            <div id="view-menu" class="view-menu" role="listbox" aria-label="View orientation" hidden></div>
+          </div>
         </div>
       </footer>
     </div>
 
-    <div id="view-menu" class="view-menu" role="listbox" aria-label="View" hidden></div>
     <div id="loc-picker" class="loc-picker" role="dialog" aria-labelledby="loc-picker-title" hidden>
       <div class="loc-head">
         <p id="loc-picker-title" class="kicker">Place</p>

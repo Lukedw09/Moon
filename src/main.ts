@@ -64,7 +64,6 @@ const locNote = document.querySelector('#loc-note') as HTMLElement;
 const locChange = document.querySelector('#loc-change') as HTMLButtonElement;
 const locPicker = document.querySelector('#loc-picker') as HTMLElement;
 const viewBtn = document.querySelector('#view-btn') as HTMLButtonElement;
-const viewValue = document.querySelector('#view-value') as HTMLElement;
 const viewMenu = document.querySelector('#view-menu') as HTMLElement;
 const statusEl = document.querySelector('#status') as HTMLElement;
 const eclipseBadge = document.querySelector('#eclipse-badge') as HTMLElement;
@@ -431,7 +430,6 @@ mountLocationPicker({
 });
 const viewUi = mountViewMenu({
   button: viewBtn,
-  value: viewValue,
   menu: viewMenu,
   current: () => viewPreset,
   onPick: (preset) => {
@@ -471,20 +469,10 @@ dialog.addEventListener('click', (event) => {
 });
 
 const controlsEl = document.querySelector('#controls') as HTMLElement;
-const locRow = document.querySelector('.loc-row') as HTMLElement;
 const phoneDockQuery = window.matchMedia('(max-width: 860px)');
 const narrowBarQuery = window.matchMedia('(max-width: 429px)');
 
-function placeViewButton(): void {
-  if (phoneDockQuery.matches) {
-    if (viewBtn.parentElement !== controlsEl) controlsEl.prepend(viewBtn);
-    return;
-  }
-  if (viewBtn.parentElement !== locRow) locRow.append(viewBtn);
-}
-
 function dockControls(): void {
-  placeViewButton();
   const sideColumn = phoneDockQuery.matches && !(narrowBarQuery.matches && document.body.dataset.panel !== 'readout');
   if (!sideColumn) {
     controlsEl.classList.remove('dock');
