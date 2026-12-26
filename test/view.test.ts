@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as A from 'astronomy-engine';
 import * as THREE from 'three';
@@ -135,13 +136,20 @@ describe('view presets', () => {
   it('defaults to Sky and lists the four compact choices', () => {
     expect(DEFAULT_VIEW).toBe('sky');
     expect(VIEW_PRESETS.map((item) => item.id)).toEqual(['sky', 'north', 'sct180', 'mirror']);
-    expect(VIEW_PRESETS.map((item) => item.pill)).toEqual(['Sky', 'North', '180°', 'Mirror']);
     expect(VIEW_PRESETS.map((item) => item.label)).toEqual([
       'Sky (Zenith up)',
       'Celestial North Up',
       'SCT camera (180°)',
       'SCT + diagonal (mirror)',
     ]);
+  });
+
+  it('keeps the closed View pill labeled View and describes the default orientation', () => {
+    const html = readFileSync('index.html', 'utf8');
+    const button = html.match(/<button\s+id="view-btn"[\s\S]*?<\/button>/);
+    expect(button?.[0]).toContain('>\n              View\n            </button>');
+    expect(button?.[0]).toContain('aria-label="View orientation: Sky (Zenith up)"');
+    expect(button?.[0]).toContain('title="View orientation: Sky (Zenith up)"');
   });
 
   it('maps each preset onto a zenith-relative roll, with a mirror only for the diagonal', () => {
