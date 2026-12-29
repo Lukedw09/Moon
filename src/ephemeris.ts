@@ -83,6 +83,60 @@ export interface OrbitPath {
   sunLon: number;
 }
 
+/** Osculating lunar ellipse in the ecliptic plane, Earth at one focus. */
+export interface LunarEllipse {
+  eccentricity: number;
+  semiMajorKm: number;
+  periLonDeg: number;
+}
+
+const ECLIPTIC_DEG = Math.PI / 180;
+
+/** Distance from Earth to the ellipse at this ecliptic longitude. */
+export function ellipseRadiusKm(ellipse: LunarEllipse, lonDeg: number): number {
+  const e = ellipse.eccentricity;
+  const nu = (lonDeg - ellipse.periLonDeg) * ECLIPTIC_DEG;
+  return (ellipse.semiMajorKm * (1 - e * e)) / (1 + e * Math.cos(nu));
+}
+
+/** Ecliptic-plane distance used by the top-down orbit diagram. */
+export function moonPlotDistanceKm(moon: OrbitPoint): number {
+  return moon.distKm * Math.cos(moon.lat * ECLIPTIC_DEG);
+}
+
+function rotateEqjToEct(date: Date, x: number, y: number, z: number, t: A.AstroTime): { x: number; y: number; z: number } {
+  const v = A.RotateVector(A.Rotation_EQJ_ECT(date), new A.Vector(x, y, z, t));
+  return { x: v.x, y: v.y, z: v.z };
+}
+
+/**
+ * Live osculating eccentricity and periapsis longitude, scaled so the
+ * ellipse passes through the Moon's current ecliptic-plane position.
+ */
+export function lunarEllipse(date: Date, moon: OrbitPoint): LunarEllipse {
+  const st = A.GeoMoonState(date);
+  const r = rotateEqjToEct(date, st.x, st.y, st.z, st.t);
+  const vel = rotateEqjToEct(date, st.vx, st.vy, st.vz, st.t);
+  const hx = r.y * vel.z - r.z * vel.y;
+  const hy = r.z * vel.x - r.x * vel.z;
+  const hz = r.x * vel.y - r.y * vel.x;
+  const mu = A.MassProduct(A.Body.Earth) + A.MassProduct(A.Body.Moon);
+  const rmag = Math.hypot(r.x, r.y, r.z) || 1;
+  const ex = (vel.y * hz - vel.z * hy) / mu - r.x / rmag;
+  const ey = (vel.z * hx - vel.x * hz) / mu - r.y / rmag;
+  const ez = (vel.x * hy - vel.y * hx) / mu - r.z / rmag;
+  const eccentricity = Math.min(0.25, Math.max(1e-4, Math.hypot(ex, ey, ez)));
+  const periLonDeg = mod360((Math.atan2(ey, ex) * 180) / Math.PI);
+  const projKm = moonPlotDistanceKm(moon);
+  const nu = (moon.lon - periLonDeg) * ECLIPTIC_DEG;
+  const semiMajorKm = (projKm * (1 + eccentricity * Math.cos(nu))) / (1 - eccentricity * eccentricity);
+  return { eccentricity, semiMajorKm, periLonDeg };
+}
+
+function mod360(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
 export function diameterArcsecFromKm(distanceKm: number): number {
   const r = MOON_RADIUS_KM;
   return 2 * Math.atan(r / Math.sqrt(distanceKm * distanceKm - r * r)) * RAD * 3600;

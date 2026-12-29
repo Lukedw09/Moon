@@ -1,4 +1,13 @@
-import { earthObserver, type EarthVector, type GeoMoonState, type OrbitPath, type Place } from './ephemeris';
+import {
+  earthObserver,
+  ellipseRadiusKm,
+  lunarEllipse,
+  type EarthVector,
+  type GeoMoonState,
+  type LunarEllipse,
+  type OrbitPath,
+  type Place,
+} from './ephemeris';
 
 /**
  * Rebuild the tracked orbit once simulated time has moved this far.
@@ -34,12 +43,6 @@ interface View {
   pxPerKm: number;
 }
 
-interface Harmonic {
-  c0: number;
-  c1: number;
-  s1: number;
-}
-
 export interface OrbitLabel {
   id: string;
   lines: string[];
@@ -51,9 +54,12 @@ export interface OrbitLabel {
 
 export interface OrbitFrame {
   labels: OrbitLabel[];
-  /** Fitted ring radius in pixels at longitudes 0, 10, …, 350. */
+  /** Ellipse radius in pixels at longitudes 0, 10, …, 350. */
   ringRadii: number[];
   ring: { x: number; y: number }[];
+  ellipse: LunarEllipse;
+  moon: { x: number; y: number };
+  earth: { cx: number; cy: number };
 }
 
 const HALF_STROKE = 9;
@@ -73,18 +79,17 @@ function viewOf(width: number, height: number, cyBias = 0): View {
   };
 }
 
-/** Earth disk on the orbit diagram, large enough for a location dot on a phone. */
+/** Earth disk on the orbit diagram, large enough for the horizon cone on a phone. */
 export function earthDiskRadius(width: number, height: number): number {
   const span = Math.min(width, height);
   return Math.max(18, Math.min(26, span * 0.082));
 }
 
-const OBSERVER_MARKER_R = 4.2;
-const OBSERVER_LABEL_OUT = 6;
-const OBSERVER_LABEL_SIDE = 22;
+const OBSERVER_LABEL_OUT = 8;
+const OBSERVER_LABEL_SIDE = 28;
 
 export interface DiskMark {
-  /** Marker center relative to the Earth center. Canvas axes, y down. */
+  /** Observer site on Earth's rim, relative to the Earth center. Canvas axes, y down. */
   x: number;
   y: number;
   /** "You" label center, same axes. A fixed offset from the site, so it cannot snap. */
@@ -92,12 +97,31 @@ export interface DiskMark {
   labelY: number;
   /** Component along the sun arrow. Positive means the marker is on the day side. */
   sunward: number;
+  /** Local zenith, unit vector, canvas axes, y down. */
+  zenithX: number;
+  zenithY: number;
+}
+
+export interface HorizonCone {
+  apexX: number;
+  apexY: number;
+  radius: number;
+  zenithX: number;
+  zenithY: number;
+  tangentX: number;
+  tangentY: number;
+}
+
+/** Compact 180° visibility fan, a bit larger than the Earth disk so the sky half is readable. */
+export function horizonConeRadius(earthR: number): number {
+  return Math.max(15, earthR * 0.88);
 }
 
 /**
- * Project the observer onto the Earth disk. Screen axes match projectLon:
- * ecliptic longitude 0 is to the right, 90 is up. The label rides a constant
- * offset from that point so fast-forward cannot make it jump.
+ * Project the observer onto Earth's rim. Screen axes match projectLon:
+ * ecliptic longitude 0 is to the right, 90 is up. Earth rotates
+ * counter-clockwise, so local sunset sits 90° CCW from solar noon.
+ * The label rides a constant offset from that point so fast-forward cannot make it jump.
  */
 export function diskMark(place: EarthVector, sunLonDeg: number, radius: number): DiskMark {
   const sun = (sunLonDeg * Math.PI) / 180;
@@ -107,47 +131,42 @@ export function diskMark(place: EarthVector, sunLonDeg: number, radius: number):
   const horiz = Math.hypot(place.x, place.y);
   const ux = horiz > 1e-6 ? place.x / horiz : 1;
   const uy = horiz > 1e-6 ? place.y / horiz : 0;
-  let x = place.x * radius;
-  let y = -place.y * radius;
-  const keep = Math.max(OBSERVER_MARKER_R, radius - OBSERVER_MARKER_R - 1);
-  const dist = Math.hypot(x, y);
-  if (dist > keep) {
-    const scale = keep / dist;
-    x *= scale;
-    y *= scale;
-  }
-  const out = radius + OBSERVER_LABEL_OUT;
+  const x = ux * radius;
+  const y = -uy * radius;
+  const out = radius + horizonConeRadius(radius) * 0.55 + OBSERVER_LABEL_OUT;
   return {
     x,
     y,
     labelX: ux * out + uy * OBSERVER_LABEL_SIDE,
     labelY: -uy * out + ux * OBSERVER_LABEL_SIDE,
     sunward,
+    zenithX: ux,
+    zenithY: -uy,
   };
 }
 
-/** Distance versus ecliptic longitude, as one smooth ellipse. */
-function fitDistance(path: OrbitPath): Harmonic {
-  let c0 = 0;
-  let c1 = 0;
-  let s1 = 0;
-  const n = path.samples.length || 1;
-  for (const s of path.samples) {
-    const a = (s.lon * Math.PI) / 180;
-    c0 += s.distKm;
-    c1 += s.distKm * Math.cos(a);
-    s1 += s.distKm * Math.sin(a);
-  }
-  return { c0: c0 / n, c1: c1 / n, s1: s1 / n };
+/**
+ * 180° above-horizon fan anchored on the rim. The flat edge is the local
+ * horizon, tangent to Earth, and the shaded half opens along local zenith.
+ */
+export function horizonCone(mark: DiskMark, earthR: number): HorizonCone {
+  return {
+    apexX: mark.x,
+    apexY: mark.y,
+    radius: horizonConeRadius(earthR),
+    zenithX: mark.zenithX,
+    zenithY: mark.zenithY,
+    tangentX: -mark.zenithY,
+    tangentY: mark.zenithX,
+  };
 }
 
-function radiusKm(h: Harmonic, lonDeg: number): number {
-  const a = (lonDeg * Math.PI) / 180;
-  return h.c0 + h.c1 * Math.cos(a) + h.s1 * Math.sin(a);
+export function ellipseOf(path: OrbitPath, dateMs = path.centerMs): LunarEllipse {
+  return lunarEllipse(new Date(dateMs), path.moon);
 }
 
-function apogeeLon(h: Harmonic): number {
-  return mod360((Math.atan2(h.s1, h.c1) * 180) / Math.PI);
+function radiusKm(ellipse: LunarEllipse, lonDeg: number): number {
+  return ellipseRadiusKm(ellipse, lonDeg);
 }
 
 function projectLon(lonDeg: number, distKm: number, g: View): { x: number; y: number; r: number } {
@@ -241,11 +260,11 @@ function repel(labels: OrbitLabel[]): void {
   }
 }
 
-function ringRadiusPx(harm: Harmonic, g: View, lonDeg: number): number {
-  return radiusKm(harm, lonDeg) * g.pxPerKm;
+function ringRadiusPx(ellipse: LunarEllipse, g: View, lonDeg: number): number {
+  return radiusKm(ellipse, lonDeg) * g.pxPerKm;
 }
 
-function containLabels(labels: OrbitLabel[], width: number, height: number, g: View, harm: Harmonic): void {
+function containLabels(labels: OrbitLabel[], width: number, height: number, g: View, ellipse: LunarEllipse): void {
   for (let pass = 0; pass < 4; pass++) {
     repel(labels);
     for (const label of labels) {
@@ -253,7 +272,7 @@ function containLabels(labels: OrbitLabel[], width: number, height: number, g: V
       const dy = label.y - g.cy;
       const r = Math.hypot(dx, dy) || 1;
       const lon = mod360((Math.atan2(-dy, dx) * 180) / Math.PI);
-      const minR = ringRadiusPx(harm, g, lon) + HALF_STROKE + 2;
+      const minR = ringRadiusPx(ellipse, g, lon) + HALF_STROKE + 2;
       if (r < minR) {
         label.x = g.cx + (dx / r) * minR;
         label.y = g.cy + (dy / r) * minR;
@@ -287,7 +306,7 @@ export function advanceOrbitLabels(
   width: number,
   height: number,
   g: View,
-  harm: Harmonic,
+  ellipse: LunarEllipse,
   prev: OrbitMotion | null,
   dtMs: number | null,
 ): OrbitMotion {
@@ -299,7 +318,7 @@ export function advanceOrbitLabels(
     if (!was || !wasIdeal) return cloneLabel(ideal);
     return { ...cloneLabel(ideal), x: ideal.x + (was.x - wasIdeal.x), y: ideal.y + (was.y - wasIdeal.y) };
   });
-  containLabels(start, width, height, g, harm);
+  containLabels(start, width, height, g, ellipse);
   if (reset || !prev) return { labels: start, ideals: ideals.map(cloneLabel) };
   const maxStep = ORBIT_LABEL_PX_PER_6H * (Math.abs(dtMs) / (6 * 3600 * 1000));
   const labels = start.map((label) => {
@@ -321,26 +340,29 @@ function buildOrbit(
   height: number,
   measure: (text: string) => number,
   cyBias = 0,
+  dateMs = path.centerMs,
 ) {
   const g = viewOf(width, height, cyBias);
-  const harm = fitDistance(path);
-  const apo = apogeeLon(harm);
-  const peri = mod360(apo + 180);
+  const ellipse = ellipseOf(path, dateMs);
+  const peri = ellipse.periLonDeg;
+  const apo = mod360(peri + 180);
   const ring: { x: number; y: number }[] = [];
   const ringRadii: number[] = [];
   for (let i = 0; i < 180; i++) {
     const lon = (i / 180) * 360;
-    const p = projectLon(lon, radiusKm(harm, lon), g);
+    const p = projectLon(lon, radiusKm(ellipse, lon), g);
     ring.push({ x: p.x, y: p.y });
   }
-  for (let lon = 0; lon < 360; lon += 10) ringRadii.push(projectLon(lon, radiusKm(harm, lon), g).r);
+  for (let lon = 0; lon < 360; lon += 10) ringRadii.push(projectLon(lon, radiusKm(ellipse, lon), g).r);
   const ideals = [
-    placeLabel('perigee', ['PERIGEE'], peri, radiusKm(harm, peri), g, width, height, measure),
-    placeLabel('apogee', ['APOGEE'], apo, radiusKm(harm, apo), g, width, height, measure),
-    placeLabel('ascending', ['ASCENDING', 'NODE'], path.ascendingLon, radiusKm(harm, path.ascendingLon), g, width, height, measure),
-    placeLabel('descending', ['DESCENDING', 'NODE'], path.descendingLon, radiusKm(harm, path.descendingLon), g, width, height, measure),
+    placeLabel('perigee', ['PERIGEE'], peri, radiusKm(ellipse, peri), g, width, height, measure),
+    placeLabel('apogee', ['APOGEE'], apo, radiusKm(ellipse, apo), g, width, height, measure),
+    placeLabel('ascending', ['ASCENDING', 'NODE'], path.ascendingLon, radiusKm(ellipse, path.ascendingLon), g, width, height, measure),
+    placeLabel('descending', ['DESCENDING', 'NODE'], path.descendingLon, radiusKm(ellipse, path.descendingLon), g, width, height, measure),
   ];
-  return { g, harm, ideals, ring, ringRadii, width, height };
+  const moonDist = radiusKm(ellipse, path.moon.lon);
+  const moon = projectLon(path.moon.lon, moonDist, g);
+  return { g, ellipse, ideals, ring, ringRadii, width, height, moon };
 }
 
 export function orbitFrame(
@@ -349,11 +371,19 @@ export function orbitFrame(
   height: number,
   measure: (text: string) => number,
   cyBias = 0,
+  dateMs = path.centerMs,
 ): OrbitFrame {
-  const built = buildOrbit(path, width, height, measure, cyBias);
+  const built = buildOrbit(path, width, height, measure, cyBias, dateMs);
   const labels = built.ideals.map(cloneLabel);
-  containLabels(labels, width, height, built.g, built.harm);
-  return { labels, ringRadii: built.ringRadii, ring: built.ring };
+  containLabels(labels, width, height, built.g, built.ellipse);
+  return {
+    labels,
+    ringRadii: built.ringRadii,
+    ring: built.ring,
+    ellipse: built.ellipse,
+    moon: { x: built.moon.x, y: built.moon.y },
+    earth: { cx: built.g.cx, cy: built.g.cy },
+  };
 }
 
 export function stepOrbitFrame(
@@ -364,10 +394,21 @@ export function stepOrbitFrame(
   prev: OrbitMotion | null,
   dtMs: number | null,
   cyBias = 0,
+  dateMs = path.centerMs,
 ): { frame: OrbitFrame; motion: OrbitMotion } {
-  const built = buildOrbit(path, width, height, measure, cyBias);
-  const motion = advanceOrbitLabels(built.ideals, width, height, built.g, built.harm, prev, dtMs);
-  return { frame: { labels: motion.labels, ringRadii: built.ringRadii, ring: built.ring }, motion };
+  const built = buildOrbit(path, width, height, measure, cyBias, dateMs);
+  const motion = advanceOrbitLabels(built.ideals, width, height, built.g, built.ellipse, prev, dtMs);
+  return {
+    frame: {
+      labels: motion.labels,
+      ringRadii: built.ringRadii,
+      ring: built.ring,
+      ellipse: built.ellipse,
+      moon: { x: built.moon.x, y: built.moon.y },
+      earth: { cx: built.g.cx, cy: built.g.cy },
+    },
+    motion,
+  };
 }
 
 function boxesOverlap(a: OrbitLabel, b: OrbitLabel): boolean {
@@ -466,7 +507,7 @@ export function createOrbit(canvas: HTMLCanvasElement) {
     const sizeKey = `${w}x${h}`;
     const now = geo.date.getTime();
     const dt = shownMs == null || sizeKey !== shownSize ? null : now - shownMs;
-    const stepped = stepOrbitFrame(path, w, h, (line) => ctx.measureText(line).width, motion, dt, desktop ? -36 : 0);
+    const stepped = stepOrbitFrame(path, w, h, (line) => ctx.measureText(line).width, motion, dt, desktop ? -36 : 0, now);
     const frame = stepped.frame;
     motion = stepped.motion;
     shownMs = now;
@@ -591,13 +632,36 @@ export function createOrbit(canvas: HTMLCanvasElement) {
       const mark = diskMark(earthObserver(geo.date, where), path.sunLon, earthR);
       const mx = cx + mark.x;
       const my = cy + mark.y;
+      const coneR = horizonConeRadius(earthR);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(Math.atan2(mark.zenithY, mark.zenithX));
+      const fan = ctx.createRadialGradient(0, 0, 0.4, 0, 0, coneR);
+      fan.addColorStop(0, 'rgba(236, 244, 252, 0.72)');
+      fan.addColorStop(0.38, 'rgba(168, 214, 224, 0.38)');
+      fan.addColorStop(1, 'rgba(142, 197, 207, 0.04)');
       ctx.beginPath();
-      ctx.arc(mx, my, OBSERVER_MARKER_R, 0, Math.PI * 2);
-      ctx.fillStyle = '#fcfcfc';
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, coneR, -Math.PI / 2, Math.PI / 2, false);
+      ctx.closePath();
+      ctx.fillStyle = fan;
       ctx.fill();
-      ctx.lineWidth = 1.8;
-      ctx.strokeStyle = '#141228';
+      ctx.beginPath();
+      ctx.moveTo(0, -coneR);
+      ctx.lineTo(0, coneR);
+      ctx.strokeStyle = 'rgba(214, 228, 244, 0.42)';
+      ctx.lineWidth = 1;
       ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, coneR, -Math.PI / 2, Math.PI / 2, false);
+      ctx.strokeStyle = 'rgba(226, 238, 248, 0.7)';
+      ctx.lineWidth = 1.15;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(252, 252, 252, 0.96)';
+      ctx.fill();
+      ctx.restore();
 
       const lx = cx + mark.labelX;
       const ly = cy + mark.labelY;
@@ -612,7 +676,7 @@ export function createOrbit(canvas: HTMLCanvasElement) {
       ctx.fillText(you, lx, ly);
     }
 
-    const moon = projectLon(path.moon.lon, path.moon.distKm * Math.cos((path.moon.lat * Math.PI) / 180), g);
+    const moon = frame.moon;
     const mr = 7;
     ctx.save();
     ctx.beginPath();
