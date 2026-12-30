@@ -125,7 +125,7 @@
             <button
               id="view-btn"
               type="button"
-              aria-haspopup="listbox"
+              aria-haspopup="menu"
               aria-expanded="false"
               aria-controls="view-menu"
               aria-label="View orientation: Sky (Zenith up)"
@@ -133,7 +133,33 @@
             >
               View
             </button>
-            <div id="view-menu" class="view-menu" role="listbox" aria-label="View orientation" hidden></div>
+            <div id="view-menu" class="view-menu" role="menu" hidden>
+              <button type="button" role="menuitemradio" data-view="sky" aria-checked="true">Sky (Zenith up)</button>
+              <button type="button" role="menuitemradio" data-view="north" aria-checked="false">Celestial North Up</button>
+              <div class="view-adjust" role="group" aria-label="Camera roll and mirror">
+                <div class="view-roll-head">
+                  <span>Roll</span>
+                  <span id="view-roll-readout">0°</span>
+                </div>
+                <input
+                  id="view-roll"
+                  type="range"
+                  min="-180"
+                  max="180"
+                  step="1"
+                  value="0"
+                  aria-label="Camera roll"
+                  aria-valuemin="-180"
+                  aria-valuemax="180"
+                  aria-valuenow="0"
+                />
+                <div class="view-adjust-row">
+                  <button type="button" id="view-roll-reset" class="view-chip">Reset</button>
+                  <button type="button" id="view-roll-flip" class="view-chip">180°</button>
+                  <button type="button" id="view-mirror" class="view-chip" aria-pressed="false">Mirror</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </footer>

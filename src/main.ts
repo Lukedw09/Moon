@@ -40,10 +40,11 @@ import { createSunSky, moonDiskFromCanvas } from './sun-sky';
 import {
   observerParallacticAngleDeg,
   orientScreenOffset,
-  readStoredView,
+  persistMigratedView,
+  readStoredViewAdjust,
   viewOrientation,
-  writeStoredView,
-  type ViewPreset,
+  writeStoredViewAdjust,
+  type ViewAdjust,
 } from './view';
 import { mountViewMenu } from './view-menu';
 
@@ -88,7 +89,8 @@ const reverseBtn = document.querySelector('#reverse') as HTMLButtonElement;
 const speedButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-rate]')];
 
 let place: Place = LOS_ANGELES;
-let viewPreset: ViewPreset = readStoredView(localStorage);
+let viewAdjust: ViewAdjust = readStoredViewAdjust(localStorage);
+persistMigratedView(localStorage, viewAdjust);
 let live = true;
 let pinned: Date | null = null;
 let playing = false;
@@ -211,10 +213,11 @@ function applyView(date: Date): void {
   } catch (err) {
     console.error(err);
   }
-  const orientation = viewOrientation(viewPreset, parallactic);
+  const orientation = viewOrientation(viewAdjust, parallactic);
   viewUpPaDeg = orientation.upPaDeg;
   viewMirror = orientation.mirror;
   scene.setView(viewUpPaDeg, viewMirror);
+  dial.setView(viewUpPaDeg, viewMirror);
 }
 
 function orientedSolar(solar: SolarEclipseState | null): SolarEclipseState | null {
@@ -431,10 +434,10 @@ mountLocationPicker({
 const viewUi = mountViewMenu({
   button: viewBtn,
   menu: viewMenu,
-  current: () => viewPreset,
-  onPick: (preset) => {
-    viewPreset = preset;
-    writeStoredView(localStorage, viewPreset);
+  current: () => viewAdjust,
+  onChange: (next) => {
+    viewAdjust = next;
+    writeStoredViewAdjust(localStorage, viewAdjust);
     labels.reset();
     viewUi.sync();
     refresh(performance.now(), true);
