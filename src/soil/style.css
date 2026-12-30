@@ -107,6 +107,98 @@ button:focus-visible, a:focus-visible {
 
 #pins { position: fixed; inset: 0; pointer-events: none; }
 
+#map-labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+#map-labels[hidden] { display: none; }
+
+.map-label {
+  position: absolute;
+  transform: translate(-50%, calc(-100% - 6px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow:
+    0 0 2px #000,
+    0 1px 2px #000,
+    0 0 8px #000,
+    1px 0 2px #000,
+    -1px 0 2px #000;
+}
+
+.map-label .mark {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(252, 252, 252, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+
+.map-label .text { line-height: 1; }
+
+.map-label.mare,
+.map-label.basin {
+  transform: translate(-50%, -50%);
+  color: #fce4b4;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+}
+
+.map-label.mare .mark,
+.map-label.basin .mark { display: none; }
+
+.map-label.crater {
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.map-label.crater .mark {
+  width: 7px;
+  height: 7px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+
+.map-label.mountain,
+.map-label.rille,
+.map-label.albedo {
+  color: #e7f3f6;
+  font-size: 13px;
+  font-style: italic;
+  font-weight: 600;
+}
+
+.map-label.mountain .mark,
+.map-label.rille .mark,
+.map-label.albedo .mark {
+  width: 4px;
+  height: 4px;
+  background: rgba(213, 228, 232, 0.9);
+}
+
+.map-label.landing {
+  color: #ffe7b0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.map-label.landing .mark {
+  width: 7px;
+  height: 7px;
+  background: var(--cream);
+  box-shadow: 0 0 0 1px #000, 0 0 0 2px rgba(255, 255, 255, 0.8);
+}
+
 .pin, .pick {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -158,8 +250,9 @@ button:focus-visible, a:focus-visible {
 }
 
 .pin:hover .pin-label,
-.pin:focus-visible .pin-label,
-body[data-mode="map"] .pin-label { display: block; }
+.pin:focus-visible .pin-label { display: block; }
+
+body[data-labels="on"] .pin .dot { opacity: 0; }
 
 #hud {
   position: fixed;

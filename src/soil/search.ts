@@ -16,11 +16,26 @@ const TYPE_OF_HEAD: Record<string, string> = {
   planitia: 'plain',
   mons: 'mountain',
   montes: 'mountain',
+  rima: 'rille',
+  rimae: 'rille',
+  vallis: 'valley',
+  rupes: 'scarp',
+  dorsum: 'ridge',
+  dorsa: 'ridge',
+  catena: 'crater chain',
+  promontorium: 'cape',
 };
 
-export function featureType(name: string, kind: 'crater' | 'region' | 'landing'): string {
+export function featureType(
+  name: string,
+  kind: 'crater' | 'region' | 'landing' | 'mountain' | 'rille' | 'albedo' | 'basin',
+): string {
   if (kind === 'crater') return 'crater';
   if (kind === 'landing') return 'landing';
+  if (kind === 'mountain') return 'mountain';
+  if (kind === 'rille') return 'rille';
+  if (kind === 'albedo') return 'albedo';
+  if (kind === 'basin') return 'basin';
   const head = name.split(/\s+/)[0]?.toLowerCase() ?? '';
   return TYPE_OF_HEAD[head] ?? 'region';
 }

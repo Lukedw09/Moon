@@ -38,6 +38,12 @@ Water ice
 Names
   IAU Gazetteer of Planetary Nomenclature, USGS. Public domain.
   Craters: official center and diameter. Regions: official bounding box.
+  Map labels reuse those centers. Rilles, valleys, scarps, ridges, crater
+  chains, capes, small peaks, Reiner Gamma, and satellite craters 20 km or
+  larger come from the same gazetteer center-point file.
+  South Pole–Aitken Basin is not an IAU-named feature. The label uses
+  53°S, 169°W, the same far-side basin sample as the elevation check, and a
+  diameter of about 2500 km from NASA summaries.
 
 Day-night line
   Sub-solar point from astronomy-engine, the same ephemeris as the phase page.
