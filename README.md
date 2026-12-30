@@ -16,7 +16,7 @@ The calculation runs in your browser. Your location stays on this device. Times 
 - Altitude, azimuth, moonrise, moonset, and transit
 - A View menu for Sky (zenith up) and Celestial North Up, with roll and mirror for telescope views
 - A menu to switch between MoonWatch and the Lunar Soil Explorer
-- Lunar Soil Explorer: a globe that becomes a flat map up close, with rock, iron, titanium, elevation, slope, ice chance, the day–night line, and landing sites
+- Lunar Soil Explorer: a globe that becomes a flat map up close, with rock, iron, titanium, elevation, slope, ice chance, the day–night line, landing sites, and zoom-tiered map labels for maria, craters, mountains, rilles, and landing sites
 
 ## Run locally
 

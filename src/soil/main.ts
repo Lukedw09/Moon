@@ -3,6 +3,8 @@ import { geocentricMoon } from '../ephemeris';
 import { createFavicon } from '../favicon';
 import { createGlobe } from './globe';
 import { LANDINGS, type LandingSite } from './landings';
+import { buildMapCatalog, type ExtraFeature } from './map-catalog';
+import { createMapLabels } from './map-labels';
 import { placeName, type GazetteerFeature } from './names';
 import { altitudeForDiameterKm, featureType, mountSearch, type SearchItem } from './search';
 import {
@@ -32,6 +34,7 @@ const favicon = createFavicon({
 const root = document.baseURI;
 const canvas = document.querySelector('#globe') as HTMLCanvasElement;
 const pins = document.querySelector('#pins') as HTMLElement;
+const mapLabelsEl = document.querySelector('#map-labels') as HTMLElement;
 const modeEl = document.querySelector('#mode') as HTMLElement;
 const hintEl = document.querySelector('#hint') as HTMLElement;
 const termEl = document.querySelector('#term') as HTMLElement;
@@ -71,6 +74,12 @@ interface Grids {
 let meta: Meta | null = null;
 let grids: Grids | null = null;
 let names: GazetteerFeature[] = [];
+let extras: ExtraFeature[] = [];
+const mapLabels = createMapLabels(mapLabelsEl);
+const LABELS_KEY = 'moonwatch.soil.labels';
+let labelsOn = localStorage.getItem(LABELS_KEY) !== 'off';
+mapLabels.setEnabled(labelsOn);
+document.body.dataset.labels = labelsOn ? 'on' : 'off';
 let catalog: SearchItem[] = LANDINGS.map((site) => ({
   name: site.name,
   type: featureType(site.name, 'landing'),
@@ -289,7 +298,7 @@ function showSources(): void {
     },
     {
       h: 'Names',
-      p: 'IAU Gazetteer of Planetary Nomenclature, USGS, public domain. Craters use the official center and diameter. Regions use the official bounding box, so a corner of a large box can carry that region’s name.',
+      p: 'IAU Gazetteer of Planetary Nomenclature, USGS, public domain. Craters use the official center and diameter. Regions use the official bounding box, so a corner of a large box can carry that region’s name. Map labels use those same centers, plus IAU rilles, valleys, scarps, ridges, and peaks. South Pole–Aitken Basin is not an IAU name; its label sits at 53°S, 169°W.',
     },
     {
       h: 'Day–night line',
@@ -388,6 +397,18 @@ sourcesBtn.type = 'button';
 sourcesBtn.textContent = 'Sources';
 sourcesBtn.addEventListener('click', showSources);
 layersEl.append(sourcesBtn);
+const labelsBtn = document.createElement('button');
+labelsBtn.type = 'button';
+labelsBtn.textContent = 'Labels';
+labelsBtn.setAttribute('aria-pressed', String(labelsOn));
+labelsBtn.addEventListener('click', () => {
+  labelsOn = !labelsOn;
+  mapLabels.setEnabled(labelsOn);
+  labelsBtn.setAttribute('aria-pressed', String(labelsOn));
+  document.body.dataset.labels = labelsOn ? 'on' : 'off';
+  localStorage.setItem(LABELS_KEY, labelsOn ? 'on' : 'off');
+});
+layersEl.append(labelsBtn);
 
 for (const site of LANDINGS) {
   const button = document.createElement('button');
@@ -413,6 +434,7 @@ pickPin.hidden = true;
 pins.append(pickPin);
 
 function placePins(): void {
+  const showLandingDots = !labelsOn || globe.altitudeKm() > 1900;
   for (const button of pins.querySelectorAll<HTMLButtonElement>('.pin')) {
     const site = LANDINGS.find((item) => item.name === button.dataset.name);
     if (!site) continue;
@@ -420,6 +442,8 @@ function placePins(): void {
     button.hidden = !pos.visible;
     button.style.left = `${pos.x}px`;
     button.style.top = `${pos.y}px`;
+    button.style.opacity = showLandingDots ? '1' : '0';
+    button.style.pointerEvents = pos.visible ? 'auto' : 'none';
   }
   if (!picked || panel.hidden) {
     pickPin.hidden = true;
@@ -460,6 +484,7 @@ function frame(): void {
   requestAnimationFrame(frame);
   globe.render();
   placePins();
+  mapLabels.layout(globe.altitudeKm(), (lat, lon) => globe.project(lat, lon));
 }
 requestAnimationFrame(frame);
 
@@ -471,13 +496,14 @@ async function boot(): Promise<void> {
     if (!spec.file) throw new Error('grid');
     return spec.file;
   };
-  const [elevation, feo, tio2, rock, hydrogen, nameFile] = await Promise.all([
+  const [elevation, feo, tio2, rock, hydrogen, nameFile, extraFile] = await Promise.all([
     loadBinary(fileOf(meta.elevation), 'int16'),
     loadBinary(fileOf(meta.feo), 'uint16'),
     loadBinary(fileOf(meta.tio2), 'uint16'),
     loadBinary(fileOf(meta.rock), 'uint8'),
     loadBinary(fileOf(meta.hydrogen), 'uint16'),
     fetch(asset('data/names.json')).then((res) => res.json() as Promise<GazetteerFeature[]>),
+    fetch(asset('data/labels-extra.json')).then((res) => res.json() as Promise<ExtraFeature[]>),
   ]);
   grids = {
     elevation: elevation as Int16Array,
@@ -487,6 +513,8 @@ async function boot(): Promise<void> {
     hydrogen: hydrogen as Uint16Array,
   };
   names = nameFile;
+  extras = extraFile;
+  mapLabels.setCatalog(buildMapCatalog(names, extras, LANDINGS));
   catalog = [
     ...names.map((feature) => ({
       name: feature.name,
@@ -496,6 +524,16 @@ async function boot(): Promise<void> {
       diameterKm: feature.diameter,
       landing: false,
     })),
+    ...extras
+      .filter((feature) => !names.some((named) => named.name === feature.name))
+      .map((feature) => ({
+        name: feature.name,
+        type: featureType(feature.name, feature.kind),
+        lat: feature.lat,
+        lon: feature.lon,
+        diameterKm: feature.diameter,
+        landing: false,
+      })),
     ...LANDINGS.map((site) => ({
       name: site.name,
       type: featureType(site.name, 'landing'),
