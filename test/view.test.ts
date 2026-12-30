@@ -5,15 +5,23 @@ import * as THREE from 'three';
 import { LOS_ANGELES, wrap180, type Place } from '../src/ephemeris';
 import {
   DEFAULT_VIEW,
+  DEFAULT_VIEW_ADJUST,
   VIEW_PRESETS,
   VIEW_STORAGE_KEY,
+  flipRollDeg,
+  formatRollDeg,
   observerParallacticAngleDeg,
   orientScreenOffset,
   parallacticAngleDeg,
   readStoredView,
+  readStoredViewAdjust,
+  resetViewAdjust,
+  viewFromPreset,
   viewOrientation,
   wrapHourAngle,
+  wrapRollDeg,
   writeStoredView,
+  writeStoredViewAdjust,
 } from '../src/view';
 
 const SYDNEY: Place = { label: 'Sydney', latitude: -33.8688, longitude: 151.2093, heightMeters: 40 };
@@ -25,6 +33,7 @@ function memory() {
     setItem: (key: string, value: string) => {
       if (key === VIEW_STORAGE_KEY) raw = value;
     },
+    raw: () => raw,
   };
 }
 
@@ -133,15 +142,10 @@ describe('parallactic angle', () => {
 });
 
 describe('view presets', () => {
-  it('defaults to Sky and lists the four compact choices', () => {
+  it('defaults to Sky and lists the two reference frames', () => {
     expect(DEFAULT_VIEW).toBe('sky');
-    expect(VIEW_PRESETS.map((item) => item.id)).toEqual(['sky', 'north', 'sct180', 'mirror']);
-    expect(VIEW_PRESETS.map((item) => item.label)).toEqual([
-      'Sky (Zenith up)',
-      'Celestial North Up',
-      'SCT camera (180°)',
-      'SCT + diagonal (mirror)',
-    ]);
+    expect(VIEW_PRESETS.map((item) => item.id)).toEqual(['sky', 'north']);
+    expect(VIEW_PRESETS.map((item) => item.label)).toEqual(['Sky (Zenith up)', 'Celestial North Up']);
   });
 
   it('keeps the closed View pill labeled View and describes the default orientation', () => {
@@ -150,14 +154,29 @@ describe('view presets', () => {
     expect(button?.[0]).toContain('>\n              View\n            </button>');
     expect(button?.[0]).toContain('aria-label="View orientation: Sky (Zenith up)"');
     expect(button?.[0]).toContain('title="View orientation: Sky (Zenith up)"');
+    expect(html).toContain('Sky (Zenith up)');
+    expect(html).toContain('Celestial North Up');
+    expect(html).toContain('id="view-roll"');
+    expect(html).toContain('id="view-roll-reset"');
+    expect(html).toContain('id="view-roll-flip"');
+    expect(html).toContain('id="view-mirror"');
+    expect(html).not.toContain('SCT camera (180°)');
+    expect(html).not.toContain('SCT + diagonal (mirror)');
   });
 
-  it('maps each preset onto a zenith-relative roll, with a mirror only for the diagonal', () => {
+  it('maps each frame onto a zenith-relative roll, then adds the extra camera roll and mirror', () => {
     const q = -54.2;
-    expect(viewOrientation('sky', q)).toEqual({ upPaDeg: q, mirror: false });
-    expect(viewOrientation('north', q)).toEqual({ upPaDeg: 0, mirror: false });
-    expect(viewOrientation('sct180', q)).toEqual({ upPaDeg: q + 180, mirror: false });
-    expect(viewOrientation('mirror', q)).toEqual({ upPaDeg: q, mirror: true });
+    expect(viewOrientation({ preset: 'sky', rollDeg: 0, mirror: false }, q)).toEqual({ upPaDeg: q, mirror: false });
+    expect(viewOrientation({ preset: 'north', rollDeg: 0, mirror: false }, q)).toEqual({ upPaDeg: 0, mirror: false });
+    expect(viewOrientation({ preset: 'sky', rollDeg: 180, mirror: false }, q)).toEqual({
+      upPaDeg: q + 180,
+      mirror: false,
+    });
+    expect(viewOrientation({ preset: 'sky', rollDeg: 0, mirror: true }, q)).toEqual({ upPaDeg: q, mirror: true });
+    expect(viewOrientation({ preset: 'north', rollDeg: 38, mirror: true }, q)).toEqual({
+      upPaDeg: 38,
+      mirror: true,
+    });
   });
 
   it('rolls the camera so the chosen position angle is screen-up', () => {
@@ -183,14 +202,70 @@ describe('view presets', () => {
     const mirrored = orientScreenOffset(0.4, 1.2, 0, true);
     expect(mirrored.x).toBeCloseTo(-0.4, 8);
     expect(mirrored.y).toBeCloseTo(1.2, 8);
+    const rolled = orientScreenOffset(0.4, 1.2, 180, false);
+    expect(rolled.x).toBeCloseTo(-0.4, 8);
+    expect(rolled.y).toBeCloseTo(-1.2, 8);
+    const rolledMirror = orientScreenOffset(0.4, 1.2, 38, true);
+    const plain = orientScreenOffset(0.4, 1.2, 38, false);
+    expect(rolledMirror.x).toBeCloseTo(-plain.x, 8);
+    expect(rolledMirror.y).toBeCloseTo(plain.y, 8);
   });
 
-  it('saves the chosen preset and falls back to Sky', () => {
+  it('formats the live readout and wraps ±180° onto the slider', () => {
+    expect(formatRollDeg(0)).toBe('0°');
+    expect(formatRollDeg(38)).toBe('+38°');
+    expect(formatRollDeg(180)).toBe('+180°');
+    expect(formatRollDeg(-180)).toBe('-180°');
+    expect(formatRollDeg(-9)).toBe('-9°');
+    expect(wrapRollDeg(181)).toBe(-179);
+    expect(wrapRollDeg(-181)).toBe(179);
+    expect(wrapRollDeg(360)).toBe(0);
+    expect(flipRollDeg(0)).toBe(180);
+    expect(flipRollDeg(180)).toBe(0);
+    expect(flipRollDeg(-9)).toBe(171);
+    expect(flipRollDeg(90)).toBe(-90);
+  });
+
+  it('selecting a reference frame clears Roll and Mirror, and Reset does the same', () => {
+    expect(viewFromPreset('sky')).toEqual({ preset: 'sky', rollDeg: 0, mirror: false });
+    expect(viewFromPreset('north')).toEqual({ preset: 'north', rollDeg: 0, mirror: false });
+    expect(resetViewAdjust({ preset: 'north', rollDeg: -9, mirror: true })).toEqual({
+      preset: 'north',
+      rollDeg: 0,
+      mirror: false,
+    });
+    expect(resetViewAdjust({ preset: 'sky', rollDeg: 180, mirror: true })).toEqual({
+      preset: 'sky',
+      rollDeg: 0,
+      mirror: false,
+    });
+  });
+
+  it('saves the chosen frame, roll, and mirror, and falls back to Sky', () => {
     const store = memory();
     expect(readStoredView(store)).toBe('sky');
-    expect(writeStoredView(store, 'mirror')).toBe(true);
-    expect(readStoredView(store)).toBe('mirror');
+    expect(readStoredViewAdjust(store)).toEqual(DEFAULT_VIEW_ADJUST);
+    expect(writeStoredView(store, 'north')).toBe(true);
+    expect(readStoredView(store)).toBe('north');
+    const saved = { preset: 'north' as const, rollDeg: -9, mirror: true };
+    expect(writeStoredViewAdjust(store, saved)).toBe(true);
+    expect(readStoredViewAdjust(store)).toEqual(saved);
     store.setItem(VIEW_STORAGE_KEY, 'nope');
     expect(readStoredView(store)).toBe('sky');
+    expect(readStoredViewAdjust(store)).toEqual(DEFAULT_VIEW_ADJUST);
+  });
+
+  it('migrates legacy SCT presets onto Sky with the matching roll or mirror', () => {
+    const store = memory();
+    store.setItem(VIEW_STORAGE_KEY, 'sct180');
+    expect(readStoredViewAdjust(store)).toEqual({ preset: 'sky', rollDeg: 180, mirror: false });
+    store.setItem(VIEW_STORAGE_KEY, 'mirror');
+    expect(readStoredViewAdjust(store)).toEqual({ preset: 'sky', rollDeg: 0, mirror: true });
+    store.setItem(VIEW_STORAGE_KEY, JSON.stringify({ preset: 'sct180', rollDeg: 12, mirror: true }));
+    expect(readStoredViewAdjust(store)).toEqual({ preset: 'sky', rollDeg: -168, mirror: true });
+    store.setItem(VIEW_STORAGE_KEY, JSON.stringify({ preset: 'mirror', rollDeg: -9, mirror: true }));
+    expect(readStoredViewAdjust(store)).toEqual({ preset: 'sky', rollDeg: -9, mirror: true });
+    store.setItem(VIEW_STORAGE_KEY, '{');
+    expect(readStoredViewAdjust(store)).toEqual(DEFAULT_VIEW_ADJUST);
   });
 });

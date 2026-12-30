@@ -32,6 +32,14 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
   scene.add(moon);
   const tmp = new THREE.Vector3();
   let state: GeoMoonState | null = null;
+  let viewUpPaDeg = 0;
+  let viewMirror = false;
+
+  function applyCameraUp(): void {
+    const rad = THREE.MathUtils.degToRad(viewUpPaDeg);
+    // North-up: +Y is celestial north, −X is celestial east.
+    camera.up.set(-Math.sin(rad), Math.cos(rad), 0);
+  }
 
   function resize(): void {
     const w = glCanvas.clientWidth;
@@ -43,13 +51,30 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
     camera.aspect = w / h;
     const half = THREE.MathUtils.degToRad(camera.fov / 2) * 0.58;
     camera.position.set(0, 0, 1 / Math.tan(half));
+    applyCameraUp();
     camera.lookAt(0, 0, 0);
     camera.updateProjectionMatrix();
   }
 
+  function setView(upPaDeg: number, mirror: boolean): void {
+    viewUpPaDeg = upPaDeg;
+    viewMirror = mirror;
+    glCanvas.classList.toggle('mirror', mirror);
+    resize();
+  }
+
   function screenOf(v: THREE.Vector3, w: number, h: number): { x: number; y: number } {
     tmp.copy(v).project(camera);
-    return { x: (tmp.x * 0.5 + 0.5) * w, y: (-tmp.y * 0.5 + 0.5) * h };
+    let x = (tmp.x * 0.5 + 0.5) * w;
+    if (viewMirror) x = w - x;
+    return { x, y: (-tmp.y * 0.5 + 0.5) * h };
+  }
+
+  /** Screen offset of a celestial position angle after roll and mirror. East is left when north is up. */
+  function paOffset(paDeg: number, radius: number): { x: number; y: number } {
+    const a = ((paDeg - viewUpPaDeg) * Math.PI) / 180;
+    const x = (viewMirror ? 1 : -1) * Math.sin(a) * radius;
+    return { x, y: -Math.cos(a) * radius };
   }
 
   function drawOverlay(): void {
@@ -83,14 +108,15 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
     ctx.stroke();
 
     for (let d = 0; d < 360; d += 10) {
-      const a = (d * Math.PI) / 180;
       const inner = d % 30 === 0 ? ring - 7 : ring - 3;
       const outer = ring + 6;
+      const from = paOffset(d, inner);
+      const to = paOffset(d, outer);
       ctx.strokeStyle = d % 30 === 0 ? '#d5dde6' : '#8ea0b0';
       ctx.lineWidth = d % 30 === 0 ? 1.4 : 1;
       ctx.beginPath();
-      ctx.moveTo(cx + Math.sin(a) * inner, cy - Math.cos(a) * inner);
-      ctx.lineTo(cx + Math.sin(a) * outer, cy - Math.cos(a) * outer);
+      ctx.moveTo(cx + from.x, cy + from.y);
+      ctx.lineTo(cx + to.x, cy + to.y);
       ctx.stroke();
     }
 
@@ -101,10 +127,14 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
     ctx.strokeStyle = 'rgba(120, 200, 248, 0.8)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(cx - moonR, cy);
-    ctx.lineTo(cx + moonR, cy);
-    ctx.moveTo(cx, cy - moonR);
-    ctx.lineTo(cx, cy + moonR);
+    const east = paOffset(90, moonR);
+    const west = paOffset(270, moonR);
+    const north = paOffset(0, moonR);
+    const south = paOffset(180, moonR);
+    ctx.moveTo(cx + west.x, cy + west.y);
+    ctx.lineTo(cx + east.x, cy + east.y);
+    ctx.moveTo(cx + north.x, cy + north.y);
+    ctx.lineTo(cx + south.x, cy + south.y);
     ctx.stroke();
 
     const trace = (lats: number[], lons: number[]) => {
@@ -143,12 +173,13 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
     trace(merLat, merLon);
     ctx.restore();
 
-    const pa = (geo.positionAngleDeg * Math.PI) / 180;
+    const poleInner = paOffset(geo.positionAngleDeg, moonR + 1);
+    const poleOuter = paOffset(geo.positionAngleDeg, ring + 8);
     ctx.strokeStyle = '#a070f8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(cx - Math.sin(pa) * (moonR + 1), cy - Math.cos(pa) * (moonR + 1));
-    ctx.lineTo(cx - Math.sin(pa) * (ring + 8), cy - Math.cos(pa) * (ring + 8));
+    ctx.moveTo(cx + poleInner.x, cy + poleInner.y);
+    ctx.lineTo(cx + poleOuter.x, cy + poleOuter.y);
     ctx.stroke();
 
     ctx.fillStyle = '#78c8f8';
@@ -166,9 +197,12 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
       sx = p.x;
       sy = p.y;
     } else {
-      const hlen = Math.hypot(sun.x, sun.y) || 1;
-      sx = cx + (sun.x / hlen) * (moonR - 3);
-      sy = cy - (sun.y / hlen) * (moonR - 3);
+      const projected = sun.clone().project(camera);
+      const hlen = Math.hypot(projected.x, projected.y) || 1;
+      let px = projected.x / hlen;
+      if (viewMirror) px = -px;
+      sx = cx + px * (moonR - 3);
+      sy = cy - (projected.y / hlen) * (moonR - 3);
     }
     ctx.fillStyle = '#f8f090';
     ctx.beginPath();
@@ -186,6 +220,7 @@ export function createDial(glCanvas: HTMLCanvasElement, overlay: HTMLCanvasEleme
   return {
     resize,
     render,
+    setView,
     sync(geo: GeoMoonState) {
       state = geo;
       moon.quaternion.copy(source.quaternion);

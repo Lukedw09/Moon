@@ -1,41 +1,57 @@
-import { VIEW_PRESETS, viewPresetInfo, type ViewPreset } from './view';
+import {
+  flipRollDeg,
+  formatRollDeg,
+  isViewPreset,
+  resetViewAdjust,
+  viewAdjustLabel,
+  viewFromPreset,
+  viewPill,
+  wrapRollDeg,
+  type ViewAdjust,
+  type ViewPreset,
+} from './view';
 
 export function mountViewMenu(options: {
   button: HTMLButtonElement;
   menu: HTMLElement;
-  current: () => ViewPreset;
-  onPick: (preset: ViewPreset) => void;
+  current: () => ViewAdjust;
+  onChange: (view: ViewAdjust) => void;
 }): { sync: () => void } {
-  for (const preset of VIEW_PRESETS) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.setAttribute('role', 'option');
-    item.dataset.view = preset.id;
-    item.textContent = preset.label;
-    item.addEventListener('click', () => {
-      options.onPick(preset.id);
-      sync();
-      close(true);
+  function apply(next: ViewAdjust, closeMenu: boolean): void {
+    options.onChange({
+      preset: next.preset,
+      rollDeg: wrapRollDeg(next.rollDeg),
+      mirror: next.mirror,
     });
-    options.menu.append(item);
+    sync();
+    if (closeMenu) close(true);
   }
 
   function sync(): void {
-    const info = viewPresetInfo(options.current());
-    const description = `View orientation: ${info.label}`;
-    options.button.textContent = 'View';
+    const view = options.current();
+    const description = viewAdjustLabel(view);
+    options.button.textContent = viewPill();
     options.button.setAttribute('aria-label', description);
     options.button.setAttribute('title', description);
     for (const item of options.menu.querySelectorAll<HTMLButtonElement>('[data-view]')) {
-      item.setAttribute('aria-selected', String(item.dataset.view === info.id));
+      item.setAttribute('aria-checked', String(item.dataset.view === view.preset));
     }
+    const roll = wrapRollDeg(view.rollDeg);
+    const slider = options.menu.querySelector<HTMLInputElement>('#view-roll');
+    if (slider && slider.value !== String(roll)) slider.value = String(roll);
+    slider?.setAttribute('aria-valuenow', String(roll));
+    const readout = options.menu.querySelector<HTMLElement>('#view-roll-readout');
+    if (readout) readout.textContent = formatRollDeg(roll);
+    const reset = options.menu.querySelector<HTMLButtonElement>('#view-roll-reset');
+    if (reset) reset.disabled = roll === 0 && !view.mirror;
+    options.menu.querySelector<HTMLButtonElement>('#view-mirror')?.setAttribute('aria-pressed', String(view.mirror));
   }
 
   function open(): void {
     sync();
     options.menu.hidden = false;
     options.button.setAttribute('aria-expanded', 'true');
-    const selected = options.menu.querySelector<HTMLButtonElement>('[aria-selected="true"]');
+    const selected = options.menu.querySelector<HTMLButtonElement>('[aria-checked="true"]');
     (selected ?? options.menu.querySelector('button'))?.focus();
   }
 
@@ -49,6 +65,27 @@ export function mountViewMenu(options: {
   options.button.addEventListener('click', () => {
     if (options.menu.hidden) open();
     else close(false);
+  });
+  options.menu.addEventListener('click', (event) => {
+    const item = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
+    if (!item?.dataset.view || !isViewPreset(item.dataset.view)) return;
+    apply(viewFromPreset(item.dataset.view as ViewPreset), true);
+  });
+  options.menu.querySelector('#view-roll')?.addEventListener('input', (event) => {
+    const slider = event.target as HTMLInputElement;
+    apply({ ...options.current(), rollDeg: Number(slider.value) }, false);
+  });
+  options.menu.querySelector('#view-roll-reset')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    apply(resetViewAdjust(options.current()), false);
+  });
+  options.menu.querySelector('#view-roll-flip')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    apply({ ...options.current(), rollDeg: flipRollDeg(options.current().rollDeg) }, false);
+  });
+  options.menu.querySelector('#view-mirror')?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    apply({ ...options.current(), mirror: !options.current().mirror }, false);
   });
   options.menu.addEventListener('keydown', (event) => {
     const items = [...options.menu.querySelectorAll<HTMLButtonElement>('[data-view]')];
